@@ -17,12 +17,12 @@ import { trackEvent } from './analytics'
  * What buyers said, inside the details sheet.
  *
  * This is the trust surface: a person is looking at the product and deciding. So it says only what
- * is true — how many commented, what they gave it out of five, and what they actually wrote — and
- * it never invents a number for a product nobody has commented on.
+ * is true — how many rated it, what they gave it out of five, and what they actually wrote — and
+ * it never invents a number for a product nobody has rated.
  *
  * It also reads only what it needs: the list comes from one live query, while the header's total
- * comes from the product's own counters, so a product with 200 comments never loads 200 documents
- * just to say "★ 4.7 from 200 ratings".
+ * comes from the product's own counters, so a product with 200 ratings never loads 200 documents
+ * just to say "4.7 out of 5 from 200 ratings".
  */
 
 type Props = {
@@ -60,10 +60,10 @@ function ProductReviews({ sellerId, productId, aggregate, eligibility, onWrite, 
   const canWrite = Boolean(onWrite) && (eligibility ? eligibility.ok : Boolean(myReview))
 
   if (loading) {
-    return <p style={{ margin: '14px 0 0', color: '#666', fontSize: 12 }}>Loading comments…</p>
+    return <p style={{ margin: '14px 0 0', color: '#666', fontSize: 12 }}>Loading ratings…</p>
   }
 
-  // The comments' rules are not deployed yet. Show nothing rather than an empty "No comments yet"
+  // The comments' rules are not deployed yet. Show nothing rather than an empty "No ratings yet"
   // that isn't true, and rather than an error that blames the connection.
   if (blocked) return null
 
@@ -124,8 +124,8 @@ function ProductReviews({ sellerId, productId, aggregate, eligibility, onWrite, 
       {summary.count === 0 ? (
         <p style={{ margin: 0, color: '#666', fontSize: 12, lineHeight: 1.6 }}>
           {total === 0
-            ? 'No comments yet. The first buyer who receives one gets to say it here.'
-            : 'Nothing to show yet — comments appear here as buyers post them.'}
+            ? 'No ratings yet. The first buyer who receives one gets to rate it here.'
+            : 'Nothing to show yet — ratings appear here as buyers give them.'}
         </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -144,7 +144,7 @@ function ProductReviews({ sellerId, productId, aggregate, eligibility, onWrite, 
                 )}
               </div>
               {review.text && (
-                <p style={{ margin: 0, color: '#ccc', fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{review.text}</p>
+                <p style={{ margin: 0, color: '#ccc', fontSize: 13, lineHeight: 1.6 }}>{review.text}</p>
               )}
               {review.tags.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: review.text ? 8 : 0 }}>

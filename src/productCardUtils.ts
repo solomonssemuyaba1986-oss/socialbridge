@@ -88,6 +88,31 @@ export function likeTally(product: { likeCount?: number } | null | undefined): n
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0
 }
 
+/**
+ * The one rating a product card wears — and whose number it is.
+ *
+ * The listing's **own** stars come first, because an average of a shop's other products is not a
+ * fact about this one: a shop at ★ 4.8 can have a listing nobody liked. Only when this listing has
+ * no ratings of its own does the card fall back to the shop's rollup, which is joined onto the row
+ * by whoever read it. `own` says which of the two it is, so the card can show a count for the
+ * listing's own tally and stay silent about a shop's (that number belongs on the shop, not here).
+ *
+ * The rounding is the server's (`sum * 10 / count`), so a listing and its own comments can never
+ * print two different averages — the same rule as `averageOf` in `reviewUtils.ts`.
+ */
+export function cardRatingSource(p: CardProduct): { ratingAvg: number | null; ratingCount: number; own: boolean } {
+  const count = Math.max(0, Math.floor(Number(p.reviewCount) || 0))
+  const sum = Math.max(0, Math.floor(Number(p.reviewScoreSum) || 0))
+  if (count > 0 && sum > 0) {
+    return { ratingAvg: Math.round((sum * 10) / count) / 10, ratingCount: count, own: true }
+  }
+  return {
+    ratingAvg: typeof p.ratingAvg === 'number' ? p.ratingAvg : null,
+    ratingCount: Math.max(0, Math.floor(Number(p.ratingCount) || 0)),
+    own: false,
+  }
+}
+
 export function productImages(p: CardProduct): string[] {
   if (p.images && p.images.length > 0) return p.images
   return p.imageUrl ? [p.imageUrl] : []

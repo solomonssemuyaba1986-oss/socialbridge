@@ -137,10 +137,11 @@ service cloud.firestore {
         // delivered order** — looked up here, in the rules, where it cannot be faked. That is what
         // makes "✓ Bought it" a fact instead of a checkbox the buyer ticked.
         //
-        // The rating itself is one whole number from 1 to 5, checked here rather than in the app:
-        // a score is what every average on rachett is computed from, and `sellerStats.js` counts a
-        // document it cannot read as nothing at all — so a 0, a 4.5 or a 900 would quietly become a
-        // missing rating rather than an error anybody could see.
+        // A comment's words are **one line**, and the 140 here is the same 140
+        // `ReviewForm.tsx` counts to and `reviewUtils.ts` refuses above (`MAX_REVIEW_TEXT`): a
+        // rating is the star, and the words are a sentence under it, not an essay. The limit
+        // lives in the rules as well as the app because a limit only the app keeps is a limit
+        // any other client can ignore.
         match /reviews/{buyerUid} {
           allow read: if true;
           allow create, update: if request.auth != null
@@ -152,7 +153,7 @@ service cloud.firestore {
             && request.resource.data.score is int
             && request.resource.data.score >= 1
             && request.resource.data.score <= 5
-            && request.resource.data.text.size() <= 400
+            && request.resource.data.text.size() <= 140
             && get(/databases/$(database)/documents/sellers/$(sellerId)/orders/$(request.resource.data.orderId)).data.buyerUid == request.auth.uid
             && get(/databases/$(database)/documents/sellers/$(sellerId)/orders/$(request.resource.data.orderId)).data.status == 'fulfilled';
           // A buyer may take their own comment back. The seller can never touch it — not to edit
@@ -161,10 +162,12 @@ service cloud.firestore {
         }
 
         // ── ⭐ What buyers rated the shop ────────────────────────────────────────────────────
-        // A star is about the **seller**, not about one listing. A shop is one reputation: the same
-        // number is drawn on every product card, in the product sheet and on the shop page, and no
-        // per-product average exists anywhere any more. Comments (`reviews` above) stay per-product
-        // and no longer feed this number.
+        // A shop is one reputation: `recomputeSellerRating` adds up every comment the shop has
+        // received (`functions/index.js`) and writes the average here, so the same number is drawn
+        // wherever the shop is named. A **listing** keeps its own tally as well — `reviewCount` /
+        // `reviewScoreSum` on the product document — and that is what a product card shows when
+        // buyers have rated *that* listing: its own stars first, the shop's rollup as the fallback
+        // (`cardRatingSource`). A shop's average is not a fact about one of its products.
         //
         // One rating per buyer per order, and one per buyer for a chat with no order behind it: the
         // document ID *is* that key (`order_<orderId>` / `chat_<buyerUid>`), so a second rating can

@@ -20,6 +20,7 @@ const fs = require('fs')
 const path = require('path')
 const {
   EDIT_WINDOW_HOURS,
+  MAX_REVIEW_TEXT,
   RATING_NUDGE_DAYS,
   REVIEW_TAGS,
   SCORES,
@@ -123,13 +124,18 @@ check('the optional words are tidied, capped and never "undefined"', () => {
   assert.strictEqual(cleanReviewText(''), '')
   assert.strictEqual(cleanReviewText(undefined), '')
   assert.strictEqual(cleanReviewText(42), '')
-  assert.strictEqual(cleanReviewText('x'.repeat(500)).length, 400)
+  assert.strictEqual(cleanReviewText('x'.repeat(500)).length, 140)
+  // One constant, so the form's counter and the rules cannot drift apart.
+  assert.strictEqual(MAX_REVIEW_TEXT, 140)
 })
 
-check('line breaks a buyer typed are kept, invisible junk is not', () => {
-  assert.strictEqual(cleanReviewText('Good quality.\n\nPacked well.'), 'Good quality.\n\nPacked well.')
-  assert.strictEqual(cleanReviewText('a\n\n\n\n\nb'), 'a\n\nb')
+check('a comment is one line: a break becomes a space', () => {
+  assert.strictEqual(cleanReviewText('Good quality.\n\nPacked well.'), 'Good quality. Packed well.')
+  assert.strictEqual(cleanReviewText('a\n\n\n\n\nb'), 'a b')
   assert.strictEqual(cleanReviewText('tab\there'), 'tab here')
+  // A comment stored by an older client (when the form was a textarea) reads back as one line, so
+  // it cannot make a card three screens tall.
+  assert.strictEqual(cleanReviewText('first\r\nsecond'), 'first second')
 })
 
 check('a buyer is shown as a first name and an initial, never in full', () => {
@@ -149,7 +155,7 @@ check('an empty product claims nothing', () => {
   assert.strictEqual(empty.average, null)          // never 0, never a flattering 5
   assert.deepStrictEqual(empty.stars, [0, 0, 0, 0, 0])
   assert.strictEqual(averageLabel(empty), '')
-  assert.strictEqual(summaryLabel(empty), 'No comments yet')
+  assert.strictEqual(summaryLabel(empty), 'No ratings yet')
 })
 
 check('the summary counts what people actually said, star by star', () => {
@@ -159,12 +165,12 @@ check('the summary counts what people actually said, star by star', () => {
   assert.strictEqual(s.scoreSum, 15)
   assert.strictEqual(s.average, 3.8, '15 over 4 is rounded to a tenth, the way the server rounds a shop')
   assert.strictEqual(averageLabel(s), '3.8')
-  assert.strictEqual(summaryLabel(s), '\u2605 3.8 from 4 ratings')
+  assert.strictEqual(summaryLabel(s), '3.8 out of 5 from 4 ratings')
 })
 
 check('one comment is described honestly too', () => {
-  assert.strictEqual(summaryLabel(summaryOf([review(5)])), '\u2605 5.0 from 1 rating')
-  assert.strictEqual(summaryLabel(summaryOf([review(1)])), '\u2605 1.0 from 1 rating')
+  assert.strictEqual(summaryLabel(summaryOf([review(5)])), '5.0 out of 5 from 1 rating')
+  assert.strictEqual(summaryLabel(summaryOf([review(1)])), '1.0 out of 5 from 1 rating')
 })
 
 check('a comment written before stars is counted as the tap it always was', () => {
@@ -173,7 +179,7 @@ check('a comment written before stars is counted as the tap it always was', () =
   assert.strictEqual(mixed.count, 2)
   assert.strictEqual(mixed.scoreSum, 4)
   assert.strictEqual(mixed.average, 2)
-  assert.strictEqual(summaryLabel(mixed), '\u2605 2.0 from 2 ratings')
+  assert.strictEqual(summaryLabel(mixed), '2.0 out of 5 from 2 ratings')
 })
 
 check('the chips people used most come first', () => {
@@ -186,18 +192,18 @@ check('the chips people used most come first', () => {
   assert.strictEqual(s.topTags.length, 3)
 })
 
-check('a product with no counters reads as no comments, not as a broken number', () => {
+check('a product with no counters reads as no ratings, not as a broken number', () => {
   const junk = summaryFromAggregate(undefined, 'x')
   assert.strictEqual(junk.count, 0)
   assert.strictEqual(junk.scoreSum, 0)
   assert.strictEqual(junk.average, null)
-  assert.strictEqual(summaryLabel(junk), 'No comments yet')
-  // 23 comments adding up to 108 — the average is the counters', taken the same way as the comments'.
+  assert.strictEqual(summaryLabel(junk), 'No ratings yet')
+  // 23 ratings adding up to 108 — the average is the counters', taken the same way as the comments'.
   const real = summaryFromAggregate(23, 108)
   assert.strictEqual(real.count, 23)
   assert.strictEqual(real.scoreSum, 108)
   assert.strictEqual(averageLabel(real), '4.7')
-  assert.strictEqual(summaryLabel(real), '\u2605 4.7 from 23 ratings')
+  assert.strictEqual(summaryLabel(real), '4.7 out of 5 from 23 ratings')
 })
 
 check('a product and its shop round the same comments the same way', () => {
@@ -208,7 +214,7 @@ check('a product and its shop round the same comments the same way', () => {
   const counters = summaryFromAggregate(40, 174)
   assert.strictEqual(page.average, 1, 'the page of comments we loaded is not the whole story')
   assert.strictEqual(counters.average, 4.4)
-  assert.strictEqual(summaryLabel(counters), '\u2605 4.4 from 40 ratings')
+  assert.strictEqual(summaryLabel(counters), '4.4 out of 5 from 40 ratings')
 })
 // -- who may write ---------------------------------------------------------------------------
 
@@ -249,7 +255,9 @@ check('posting needs a star and the order that proves it', () => {
   assert.strictEqual(canPost({ score: '5', orderId: 'abc' }), false)
   assert.strictEqual(canPost({ score: 4.5, orderId: 'abc' }), false)
   assert.strictEqual(canPost({ score: 0, orderId: 'abc' }), false)
-  assert.strictEqual(canPost({ score: 1, orderId: 'abc', text: 'x'.repeat(401) }), false)
+  assert.strictEqual(canPost({ score: 1, orderId: 'abc', text: 'x'.repeat(140) }), true, 'one line of 140 is allowed')
+  assert.strictEqual(canPost({ score: 1, orderId: 'abc', text: 'x'.repeat(141) }), false,
+    '141 characters is one too many — the same 140 the rules refuse above')
 })
 
 check('the buyer is told what is missing, in their own words', () => {
@@ -257,7 +265,7 @@ check('the buyer is told what is missing, in their own words', () => {
   assert.strictEqual(postBlocker({ orderId: 'abc' }), 'Tap a star first.')
   assert.strictEqual(postBlocker({ score: 4.5, orderId: 'abc' }), 'Tap a star first.')
   assert.ok(/order that proves it/.test(postBlocker({ score: 5, orderId: '' })))
-  assert.ok(/a little long/.test(postBlocker({ score: 5, orderId: 'abc', text: 'x'.repeat(401) })))
+  assert.ok(/a little long/.test(postBlocker({ score: 5, orderId: 'abc', text: 'x'.repeat(141) })))
 })
 
 // -- asking for a rating ---------------------------------------------------------------------
@@ -328,8 +336,8 @@ check('a comment is authorised by the delivered order the buyer owns', () => {
   assert.ok(/data\.orderId is string/.test(text), 'a comment must name the order that proves it')
   assert.ok(/data\.score is int/.test(text), 'a comment without a whole star must be refused')
   assert.ok(/data\.score >= 1/.test(text) && /data\.score <= 5/.test(text), '1–5 is the whole range of a star')
-  assert.ok(/data\.text\.size\(\) <= 400/.test(text) || /data\.text\.size\(\) < 401/.test(text),
-    'the 400-character limit is the rules\', not the app\'s')
+  assert.ok(/data\.text\.size\(\) <= 140/.test(text) || /data\.text\.size\(\) < 141/.test(text),
+    "the 140-character limit is the rules', not the app's")
   assert.ok(/\.data\.buyerUid == request\.auth\.uid/.test(text), "the order must be the buyer's own")
   assert.ok(/\.data\.status == 'fulfilled'/.test(text), 'the order must be delivered, not merely placed')
   assert.ok(!/data\.reaction/.test(text), 'the rules still ask for a reaction nobody writes any more')
@@ -428,6 +436,9 @@ check('the full form asks for stars first, and posts one number', () => {
     'a star already tapped elsewhere opens the form with it chosen, not asked twice')
   assert.ok(/postReview\(\{/.test(form) && /\bscore\b/.test(form))
   assert.ok(/aria-label=\{starAria\(s\)\}/.test(form), 'each star says which star it is')
+  assert.ok(/maxLength=\{MAX_REVIEW_TEXT\}/.test(form),
+    'the form counts to the same 140 the rules refuse above')
+  assert.ok(!/<textarea/.test(form), 'the words are one line: an input, not a textarea')
 })
 
 check('the three asking surfaces, and the same gate behind all of them', () => {

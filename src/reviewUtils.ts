@@ -99,24 +99,28 @@ export function cleanTags(raw: unknown, limit = 4): string[] {
 }
 
 /**
- * The optional words: whitespace tidied, length capped (a comment is not an essay), invisible
- * control characters stripped. Line breaks are *kept* — the comment is displayed with `pre-wrap`,
- * so someone who wrote two paragraphs gets two paragraphs. Absent stays absent — never "undefined".
+ * The longest comment the rules accept: **one line**, not an essay — the same 140 the app's form
+ * counts to (`ReviewForm.tsx`) and the same number `firestore.rules` refuses above
+ * (`data.text.size() <= 140`). A star is the rating; the words are a sentence about it.
  */
-export function cleanReviewText(raw: unknown, max = 400): string {
+export const MAX_REVIEW_TEXT = 140
+
+/**
+ * The optional words: whitespace tidied, one line, capped at {@link MAX_REVIEW_TEXT}, invisible
+ * control characters stripped. A line break is turned into a space — a comment is a line, and nobody's
+ * typing habit should be able to make a card three screens tall. Absent stays absent — never
+ * "undefined". A comment stored by an older client is read back through this same rule, so it is
+ * drawn exactly like a fresh one.
+ */
+export function cleanReviewText(raw: unknown, max = MAX_REVIEW_TEXT): string {
   if (typeof raw !== 'string') return ''
   // Character by character rather than a control-character regex (which linters rightly distrust):
-  // keep the line breaks a person typed, turn every other invisible code point into a space.
+  // every invisible code point — newlines included — becomes a space.
   const withoutJunk = Array.from(raw, ch => {
     const code = ch.codePointAt(0) || 0
-    if (code === 10) return '\n'
-    if (code < 32 || code === 127) return ' '
-    return ch
+    return code < 32 || code === 127 ? ' ' : ch
   }).join('')
-  const tidy = withoutJunk
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  const tidy = withoutJunk.replace(/[ \t]+/g, ' ').trim()
   if (tidy.length <= max) return tidy
   return tidy.slice(0, max).trimEnd()
 }
@@ -228,12 +232,16 @@ export function summaryFromAggregate(count: unknown, scoreSum: unknown): ReviewS
 
 /**
  * The one line a product is allowed to say about itself — honest at every size:
- * "No comments yet" · "★ 5.0 from 1 rating" · "★ 4.7 from 23 ratings".
+ * "No ratings yet" · "5.0 out of 5 from 1 rating" · "4.7 out of 5 from 23 ratings".
+ *
+ * The same sentence the app prints (`ReviewSummary.label` in
+ * `rachett/lib/models/product_review.dart`), word for word: a product cannot read one way on the
+ * phone and another in the browser.
  */
 export function summaryLabel(summary: ReviewSummary): string {
-  if (summary.count === 0 || summary.average === null) return 'No comments yet'
-  if (summary.count === 1) return `★ ${averageLabel(summary)} from 1 rating`
-  return `★ ${averageLabel(summary)} from ${summary.count} ratings`
+  if (summary.count === 0 || summary.average === null) return 'No ratings yet'
+  if (summary.count === 1) return `${averageLabel(summary)} out of 5 from 1 rating`
+  return `${averageLabel(summary)} out of 5 from ${summary.count} ratings`
 }
 
 /** "4.7" with one decimal, or '' — never "0.0" for a product nobody has commented on. */
@@ -289,13 +297,13 @@ export interface ReviewDraft {
   text?: unknown
 }
 
-/** Enough to post: a star, the order that proves the purchase, and words that fit. */
+/** Enough to post: a star, the order that proves the purchase, and words that fit one line. */
 export function canPost(input: ReviewDraft): boolean {
   if (!isScore(input.score)) return false
   if (typeof input.orderId !== 'string' || input.orderId.trim().length === 0) return false
   // Too long is *rejected*, never quietly cut in half — nobody should find their sentence
   // truncated after they posted it.
-  if (typeof input.text === 'string' && input.text.trim().length > 400) return false
+  if (typeof input.text === 'string' && input.text.trim().length > MAX_REVIEW_TEXT) return false
   return true
 }
 
@@ -305,8 +313,8 @@ export function postBlocker(input: ReviewDraft): string {
   if (typeof input.orderId !== 'string' || input.orderId.trim().length === 0) {
     return 'This comment has to be attached to the order that proves it — open it from your orders.'
   }
-  if (typeof input.text === 'string' && input.text.trim().length > 400) {
-    return 'Your comment is a little long — trim it and post again.'
+  if (typeof input.text === 'string' && input.text.trim().length > MAX_REVIEW_TEXT) {
+    return `Your comment is a little long — keep it to ${MAX_REVIEW_TEXT} characters and post again.`
   }
   return ''
 }

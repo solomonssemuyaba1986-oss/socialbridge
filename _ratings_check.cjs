@@ -1,9 +1,10 @@
 /**
  * Dev-only harness for the ⭐ shop rating — one number, one ruler, shown everywhere.
  *
- *   npx tsc --ignoreConfig src/sellerRatingUtils.ts src/reviewUtils.ts --outDir _dsbuild --module commonjs --target es2020 --skipLibCheck
+ *   npx tsc --ignoreConfig src/sellerRatingUtils.ts src/reviewUtils.ts src/productCardUtils.ts --outDir _dsbuild --module commonjs --target es2020 --skipLibCheck
  *   Copy-Item -Force _dsbuild/sellerRatingUtils.js _dsbuild/sellerRatingUtils.cjs
  *   Copy-Item -Force _dsbuild/reviewUtils.js _dsbuild/reviewUtils.cjs
+ *   Copy-Item -Force _dsbuild/productCardUtils.js _dsbuild/productCardUtils.cjs
  *   node _ratings_check.cjs
  *
  * Copy, not move, for `reviewUtils`: the compiled `buyerName.cjs` still asks for `./reviewUtils` with
@@ -46,11 +47,11 @@ const check = (name, fn) => {
   console.log('  ok  ' + name)
 }
 
-const BUILDS = ['sellerRatingUtils', 'reviewUtils']
+const BUILDS = ['sellerRatingUtils', 'reviewUtils', 'productCardUtils']
 const missing = BUILDS.filter(name => !fs.existsSync(path.join(__dirname, '_dsbuild', `${name}.cjs`)))
 if (missing.length) {
   console.error(`\n  _dsbuild/${missing.map(n => `${n}.cjs`).join(' and _dsbuild/')} missing. Build first:\n`)
-  console.error('    npx tsc --ignoreConfig src/sellerRatingUtils.ts src/reviewUtils.ts --outDir _dsbuild --module commonjs --target es2020 --skipLibCheck')
+  console.error('    npx tsc --ignoreConfig src/sellerRatingUtils.ts src/reviewUtils.ts src/productCardUtils.ts --outDir _dsbuild --module commonjs --target es2020 --skipLibCheck')
   BUILDS.forEach(name => console.error(`    Copy-Item -Force _dsbuild/${name}.js _dsbuild/${name}.cjs`))
   console.error('    node _ratings_check.cjs\n')
   process.exit(1)
@@ -58,6 +59,7 @@ if (missing.length) {
 
 const rating = require(path.join(__dirname, '_dsbuild', 'sellerRatingUtils.cjs'))
 const reviews = require(path.join(__dirname, '_dsbuild', 'reviewUtils.cjs'))
+const cards = require(path.join(__dirname, '_dsbuild', 'productCardUtils.cjs'))
 const stats = require(path.join(__dirname, 'functions', 'sellerStats.js'))
 
 const read = rel => fs.readFileSync(path.join(__dirname, rel), 'utf8')
@@ -297,6 +299,42 @@ check('the rating a surface shows is already on the shop document it is reading'
   assert.ok(/avgRating:/.test(hook) && /reviewCount:/.test(hook),
     'the two fields must reach the numbers the storefront already uses')
   assert.ok(!/collectionGroup\(/.test(hook), 'the rating must not be recomputed from comment reads in the browser')
+})
+
+check('a card shows the listing\'s own stars before the shop\'s rollup', () => {
+  const card = read('src/ProductCard.tsx')
+  assert.ok(/const stars = cardRatingSource\(p\)/.test(card),
+    'the card must ask for its own rating, not read the shop\'s field directly')
+  assert.ok(/<SellerRating source=\{stars\} showCount=\{stars\.own\}/.test(card),
+    "the tally rides along only when the stars are the listing's own")
+  const util = read('src/productCardUtils.ts')
+  assert.ok(/export function cardRatingSource/.test(util), 'the rule lives in the card helpers')
+  assert.ok(/Math\.round\(\(sum \* 10\) \/ count\) \/ 10/.test(util),
+    "the listing's average is rounded the server's way, never by a plain division")
+
+  // And the rule itself: a shop's average is not a fact about one of its products.
+  const own = cards.cardRatingSource({ reviewCount: 3, reviewScoreSum: 7, ratingAvg: 4.8, ratingCount: 90 })
+  assert.strictEqual(own.own, true, "a listing with its own ratings must show them, not the shop's 4.8")
+  assert.strictEqual(own.ratingAvg, 2.3, '7 stars over 3 ratings is 2.3 — the shop being loved does not help it')
+  assert.strictEqual(own.ratingCount, 3, "the count is the listing's own tally")
+
+  const shopOnly = cards.cardRatingSource({ ratingAvg: 4.8, ratingCount: 90 })
+  assert.strictEqual(shopOnly.own, false, 'with no ratings of its own, the card falls back to the shop')
+  assert.strictEqual(shopOnly.ratingAvg, 4.8)
+  assert.strictEqual(shopOnly.ratingCount, 90)
+
+  const unrated = cards.cardRatingSource({ reviewCount: 0, reviewScoreSum: 0 })
+  assert.strictEqual(unrated.own, false)
+  assert.strictEqual(unrated.ratingAvg, null, 'nothing is drawn for a listing and shop nobody rated')
+
+  // A count with no stars behind it is not a rating: it must not print "★ 0.0" or claim ★ Infinity.
+  const junk = cards.cardRatingSource({ reviewCount: 4, reviewScoreSum: 0, ratingAvg: null })
+  assert.strictEqual(junk.own, false)
+  assert.strictEqual(junk.ratingAvg, null)
+
+  // The rounding is the server's, so 174 over 40 prints 4.4 here and 4.4 on the shop's own line.
+  assert.strictEqual(cards.cardRatingSource({ reviewCount: 40, reviewScoreSum: 174 }).ratingAvg, 4.4,
+    'a plain division would print 4.3 for the same forty ratings')
 })
 
 /** Every .ts/.tsx under src/, however deep, as a path relative to src/. */

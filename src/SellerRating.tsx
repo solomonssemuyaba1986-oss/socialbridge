@@ -17,20 +17,30 @@ type Props = {
   source?: RatingSource | null
   /** `pill` — the bordered chip a card wears · `line` — plain words, for one place with room. */
   variant?: 'pill' | 'line'
+  /**
+   * Show the tally beside the stars. `false` leaves `★ 4.7` alone — a product card showing a
+   * *shop's* rollup may quote the average (it is the shop's name on that row) but not the shop's
+   * count, which is a number about every listing the shop has, not this one.
+   */
+  showCount?: boolean
   /** The noun being counted, singular: "buyer rating" → "12 buyer ratings". `line` only. */
   word?: string
   style?: CSSProperties
 }
 
 /**
- * The shop's rating — `★ 4.7 (12)` on a card, `★ 4.7 · 12 buyer ratings` on the storefront.
+ * A rating, drawn one way — `★ 4.7 (12)` on a card, `★ 4.7 · 12 buyer ratings` on the storefront.
  *
  * One component, so the same shop can never be ★ 4.7 on Browse and 4.8 in its own shop: the number
  * comes from the seller document (`recomputeSellerRating`, Cloud Functions), the reading rule from
  * `sellerRatingUtils.ts`, and the shape from here. Nothing is drawn for a shop nobody has rated —
  * an absent average beats an invented 0.0.
+ *
+ * `source` is whatever carries the two fields. For a shop that is the seller document; a product
+ * card hands over the listing's *own* counters first (`cardRatingSource`), and only says "shop" when
+ * the listing has no stars of its own.
  */
-function SellerRating({ source, variant = 'pill', word = 'rating', style }: Props) {
+function SellerRating({ source, variant = 'pill', showCount = true, word = 'rating', style }: Props) {
   const rating = sellerRatingOf(source)
   if (!hasRating(rating)) return null
   const value = formatRatingValue(rating.avg)
@@ -45,7 +55,7 @@ function SellerRating({ source, variant = 'pill', word = 'rating', style }: Prop
 
   return (
     <span
-      title={`${value} out of 5, from ${ratingCountLabel(rating.count, word)}`}
+      title={showCount ? `${value} out of 5, from ${ratingCountLabel(rating.count, word)}` : `${value} out of 5`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -64,7 +74,7 @@ function SellerRating({ source, variant = 'pill', word = 'rating', style }: Prop
       }}
     >
       ★ {value}
-      <span style={{ color: '#999', fontWeight: 700 }}>({rating.count})</span>
+      {showCount && <span style={{ color: '#999', fontWeight: 700 }}>({rating.count})</span>}
     </span>
   )
 }

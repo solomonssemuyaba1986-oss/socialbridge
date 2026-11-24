@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { uploadImageToCloudinary } from './uploadImage'
 import { postReview } from './useProductReviews'
 import {
+  MAX_REVIEW_TEXT,
   REVIEW_TAGS,
   SCORES,
   SCORE_LABELS,
@@ -233,14 +234,15 @@ function ReviewForm({
 
 
 
-          {/* Anything to add — optional */}
-          <textarea
+          {/* Anything to add — optional, one line. The star above is the rating; this is the
+              sentence a person reads under it, so it is an input and not a textarea: a comment
+              that wraps is a comment nobody finishes. */}
+          <input
             value={text}
             onChange={e => setText(e.target.value)}
-            placeholder="Anything to add? (optional)"
-            rows={3}
-            maxLength={400}
-            style={{ width: '100%', padding: '12px', borderRadius: '12px', border: '1px solid #333', background: '#101010', color: '#fff', fontSize: '14px', boxSizing: 'border-box', resize: 'vertical' }}
+            placeholder="One line about it? (optional)"
+            maxLength={MAX_REVIEW_TEXT}
+            style={{ width: '100%', padding: '12px', borderRadius: '12px', border: '1px solid #333', background: '#101010', color: '#fff', fontSize: '14px', boxSizing: 'border-box' }}
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '10px', flexWrap: 'wrap' }}>
             <button onClick={() => fileRef.current?.click()} disabled={uploading}
@@ -257,7 +259,7 @@ function ReviewForm({
                 </button>
               </div>
             )}
-            <span style={{ color: '#555', fontSize: '11px' }}>{cleanReviewText(text).length}/400</span>
+            <span style={{ color: '#555', fontSize: '11px' }}>{cleanReviewText(text).length}/{MAX_REVIEW_TEXT}</span>
           </div>
 
           {error && <p style={{ margin: '12px 0 0', color: '#ff6b6b', fontSize: '13px', fontWeight: 700, lineHeight: 1.5 }}>{error}</p>}

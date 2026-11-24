@@ -217,7 +217,8 @@ export function interestRows(input: InterestInput): InterestRow[] {
       bags: Math.max(0, Number(bag?.baggedCount ?? bag?.count) || 0),
       likes: Math.max(0, Number(product.likeCount) || 0),
       orders: Math.max(0, Number(product.orderCount) || 0),
-      rating: reviews > 0 ? scoreSum / reviews : null,
+      // Rounded from the whole stars, not from a float: the same forty ratings read 4.4 here and on the shop.
+      rating: reviews > 0 ? Math.round((scoreSum * 10) / reviews) / 10 : null,
       reviews,
     }
   })

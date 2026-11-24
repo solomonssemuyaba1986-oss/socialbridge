@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { formatBagCount, green, productImages, type CardProduct } from './productCardUtils'
+import { cardRatingSource, formatBagCount, green, productImages, type CardProduct } from './productCardUtils'
 import { NEW_SELLER_LABEL } from './sellerAge'
 import { useDataSaver } from './dataSaverLive'
 import LikePill from './LikePill'
@@ -81,6 +81,8 @@ function ProductCard({
    * of them.
    */
   const newSellerTop = 6 + (distanceLabel ? 24 : 0) + (hasDraft ? 24 : 0)
+  /** The one rating pill this card wears: the listing's own stars, else the shop's (see the util). */
+  const stars = cardRatingSource(p)
 
   /**
    * Single tap → open the store. Double tap → ♥, the gesture people already use on social apps.
@@ -203,11 +205,13 @@ function ProductCard({
             <p style={{ margin: 0, flex: 1, minWidth: 0, fontWeight: '700', fontSize: '14px', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</p>
             <LikePill liked={Boolean(liked)} count={likeCount || 0} onToggle={isMine ? undefined : onToggleLike} />
           </div>
-          {/* The shop's name, and — when it has one — the shop's rating. The number belongs to the
-              shop, not this product, so it reads the same on every card that shop appears on. */}
+          {/* The shop's name, and one pill beside it: the listing's own stars when buyers have rated
+              this listing, the shop's when they have not — never two. The tally rides along only
+              when the number is the listing's own; a shop's count is the shop's, and this card is
+              not the place to claim it. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 8px', minWidth: 0 }}>
             <span style={{ color: '#555', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.businessName}</span>
-            <SellerRating source={p} />
+            <SellerRating source={stars} showCount={stars.own} />
           </div>
           {/* Price on the left, Details on the right — one tap to the whole product, and
               the page never leaves. */}

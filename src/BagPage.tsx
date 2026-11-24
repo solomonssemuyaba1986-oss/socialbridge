@@ -606,7 +606,8 @@ function BagPage() {
             const lv = liveView(item)
             const live = liveProducts[item.productId]
             const reviews = live?.reviewCount || 0
-            const stars = reviews > 0 ? ((live?.reviewScoreSum || 0) / reviews).toFixed(1) : ''
+            // Rounded the server's way — from the whole numbers, so 4.35 prints 4.4 here as it does everywhere else.
+            const stars = reviews > 0 ? (Math.round(((live?.reviewScoreSum || 0) * 10) / reviews) / 10).toFixed(1) : ''
             return (
               <div key={item.productId}
                 style={{ background: '#1a1a1a', borderRadius: '12px', padding: '14px', border: isMissing ? '1px solid #333' : '1px solid #222', display: 'flex', gap: '14px', alignItems: 'center', opacity: isMissing ? 0.85 : 1 }}>
