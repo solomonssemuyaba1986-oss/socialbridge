@@ -3,6 +3,7 @@ import { db } from './firebase'
 import { getConversationId } from './useConversation'
 import { orderBubbleText, variantLabel } from './productSheetUtils'
 import type { OrderLine } from './orderLines'
+import { referralFields } from './referral'
 
 export type CheckoutState = 'paying' | 'published' | 'abandoned'
 
@@ -75,7 +76,10 @@ export async function createCheckoutOrder(
 export async function createBuyerOrder(sellerId: string, fields: BuyerOrderFields) {
   const orderRef = doc(collection(db, 'sellers', sellerId, 'orders'))
   const orderId = `RT-${orderRef.id.slice(0, 6).toUpperCase()}`
-  await setDoc(orderRef, { ...fields, orderId })
+  // The door is stamped here rather than at the five checkout call sites: it
+  // describes the *visit*, not the screen, and one write point means a checkout
+  // added later cannot forget it. Absent words add no keys at all.
+  await setDoc(orderRef, { ...fields, ...referralFields(), orderId })
   return { orderRef, orderId }
 }
 

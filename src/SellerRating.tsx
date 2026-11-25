@@ -2,12 +2,29 @@ import type { CSSProperties } from 'react'
 import {
   formatRatingValue,
   hasRating,
+  isTopRated,
   ratingCountLabel,
   sellerRatingOf,
+  TOP_RATED_LABEL,
+  TOP_RATED_MIN_AVG,
+  TOP_RATED_MIN_COUNT,
   type RatingSource,
 } from './sellerRatingUtils'
 
 const green = '#adff2f'
+
+/** The Top rated words: solid rachett green, dark ink on it, the same shape the phone draws. */
+const topRatedStyle: CSSProperties = {
+  background: green,
+  color: '#000',
+  borderRadius: '999px',
+  padding: '1px 9px',
+  fontSize: '11px',
+  fontWeight: 900,
+  letterSpacing: '0.2px',
+  whiteSpace: 'nowrap',
+  lineHeight: 1.6,
+}
 
 type Props = {
   /**
@@ -46,9 +63,24 @@ function SellerRating({ source, variant = 'pill', showCount = true, word = 'rati
   const value = formatRatingValue(rating.avg)
 
   if (variant === 'line') {
+    // The one place with room for the words: the storefront's trust line. A card
+    // keeps the pill alone -- "Top rated" on every tile would be a word repeated
+    // until it stopped being read, and the claim belongs to the shop, not to the
+    // listing a card happens to be showing.
+    const top = isTopRated(rating)
     return (
-      <span style={{ color: green, fontSize: '15px', fontWeight: 800, ...style }}>
-        ★ {value} · {ratingCountLabel(rating.count, word)}
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', ...style }}>
+        <span style={{ color: green, fontSize: '15px', fontWeight: 800 }}>
+          ★ {value} · {ratingCountLabel(rating.count, word)}
+        </span>
+        {top && (
+          <span
+            title={`${TOP_RATED_MIN_AVG} stars or more, from at least ${TOP_RATED_MIN_COUNT} ${word}s`}
+            style={topRatedStyle}
+          >
+            {TOP_RATED_LABEL}
+          </span>
+        )}
       </span>
     )
   }

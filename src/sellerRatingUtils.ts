@@ -53,6 +53,31 @@ export function hasRating(rating: SellerRating): rating is SellerRating & { avg:
 }
 
 /**
+ * **Top rated** — the two numbers, in one place.
+ *
+ * A shop wears the words when its mean is 4.4 or better and at least five buyers
+ * have rated it. Both numbers, for the same two reasons the phone's
+ * `TopRatedRule` gives: a mean alone hands the claim to a shop on its first
+ * five-star day, and a count alone says nothing about the stars.
+ *
+ * 4.4, not 4.5, because `ratingAvg` is already rounded to one decimal by the
+ * server and printed as such: a storefront reading "★ 4.4" must not be told in the
+ * same breath that it is not Top rated.
+ *
+ * `rachett/lib/utils/seller_rating.dart` holds the identical pair
+ * (`TopRatedRule.minimum` / `TopRatedRule.minimumRatings`), so the two apps cannot
+ * disagree about which shops wear the words.
+ */
+export const TOP_RATED_MIN_AVG = 4.4
+export const TOP_RATED_MIN_COUNT = 5
+export const TOP_RATED_LABEL = 'Top rated'
+
+/** Is this shop Top rated? Needs a real rating first, then both thresholds. */
+export function isTopRated(rating: SellerRating): boolean {
+  return hasRating(rating) && rating.avg >= TOP_RATED_MIN_AVG && rating.count >= TOP_RATED_MIN_COUNT
+}
+
+/**
  * The same question asked of the raw fields — for a surface that decides *what to render* before it
  * hands the number to `SellerRating` (the storefront shows the shop's rating, or the hearts line).
  */
