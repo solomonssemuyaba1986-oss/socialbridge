@@ -10,6 +10,8 @@ export type CheckoutState = 'paying' | 'published' | 'abandoned'
 export type BuyerOrderFields = {
   buyerName: string
   buyerUid: string
+  /** True when this order was placed by a guest (an anonymous rgID), never for a member. */
+  buyerGuest?: boolean
   /** Guest orders carry the phone they verified — that's how the seller reaches them. */
   buyerPhone?: string
   /** True when the buyer proved their phone with an OTP before ordering. */

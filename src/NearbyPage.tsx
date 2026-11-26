@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { collection, getDocs } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from './firebase'
+import { ensureGuest, GuestError } from './guest'
 import { haversineKm } from './geo'
 import { formatDistance, isApproximatePin, placeLabel, type GeoSource, type Place } from './place'
 import { useBuyerLocation } from './useBuyerLocation'
@@ -715,20 +716,25 @@ function NearbyPage() {
    * product attached, so the seller can answer in the same place when it returns.
    */
   const handleNotifyBack = async (p: DiscoveryProduct) => {
-    const uid = auth.currentUser?.uid
-    if (!uid || auth.currentUser?.isAnonymous) {
-      requireSignIn(navigate, { action: 'message', returnTo: '/nearby', productId: p.id, sellerSlug: p.sellerSlug })
-      return
+    // The bell is a question to the shop, not a membership: a guest asks it too.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
-    if (p.sellerId === uid) return
+    if (p.sellerId === user.uid) return
     try {
       await sendConversationMessage(
         p.sellerId,
-        uid,
-        uid,
+        user.uid,
+        user.uid,
         `🔔 Please notify me when “${p.name}” is back in stock.`,
         p.businessName || 'Seller',
-        auth.currentUser?.displayName || 'Buyer',
+        user.displayName || 'Buyer',
         {
           productId: p.id,
           productName: p.name,

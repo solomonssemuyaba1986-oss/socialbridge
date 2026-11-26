@@ -24,8 +24,8 @@ import { isNewSeller, NEW_SELLER_LABEL } from './sellerAge'
 import QuickRepliesPanel from './QuickRepliesPanel'
 import FloatingBag from './FloatingBag'
 import StoreProblem from './StoreProblem'
-import SignInPrompt from './SignInPrompt'
 import { createCheckoutOrder } from './createBuyerOrder.ts'
+import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import PawapayCheckout, { type Stage } from './PawapayCheckout'
 import { orderPriceNumber, orderQuantityNumber, type OrderLine } from './orderLines'
 import { consumePendingAction, requireSignIn } from './signInGate'
@@ -422,7 +422,6 @@ const messageDeepLinkId = searchParams.get('messageId')
     setText: setMessageText,
     draft: draftMsg,
     clearDraft: clearMsgDraft,
-    saveNow: saveMsgDraft,
   } = useDraft(
     messageDraftKey,
     messageProduct
@@ -708,9 +707,16 @@ const handleImageUpload = async (file: File) => {
   }, [products, handleToggleLike])
 
 const handleOrder = async () => {
-  if (!auth.currentUser) {
-    setShowSignupSheet(true)
-    return
+  // No wall, no password: the tap that means something mints the guest (the rgID), and the order
+  // is theirs from then on — the shop reads `buyerGuest` and answers on the order itself.
+  let user = auth.currentUser
+  if (!user) {
+    try {
+      user = await ensureGuest()
+    } catch (err) {
+      showFeedback(err instanceof GuestError ? err.message : 'Could not open a session. Try again.', 'error')
+      return
+    }
   }
   if (!shownName.trim()) {
     showFeedback(notify.orderNameRequired, 'error')
@@ -725,7 +731,7 @@ const handleOrder = async () => {
   if (!orderProduct || !seller) return
 
   const sourcePlatform = detectPlatform(searchParams)
-  const buyerUid = auth.currentUser.uid
+  const buyerUid = user.uid
   const qty = orderQuantityNumber(quantity)
   const line: OrderLine = {
     productId: orderProduct.id,
@@ -741,6 +747,8 @@ const handleOrder = async () => {
     const { orderRef: orderDoc, orderId } = await createCheckoutOrder(sellerId, {
       buyerName: shownName.trim(),
       buyerUid,
+      // Only ever written when it is true: a member's order stays what it always was.
+      ...guestOrderFields(user),
       productName: orderProduct.name,
       productPrice: orderProduct.price,
       productId: orderProduct.id,
@@ -800,18 +808,23 @@ const closeOrderSheet = () => {
  * this shop, carrying the product so the seller knows exactly which one to come back with.
  */
 const handleNotifyBack = async (p: Product) => {
-  if (!auth.currentUser || auth.currentUser.isAnonymous) {
-    setShowSignupSheet(true)
-    showFeedback(notify.messageSignInRequired, 'info')
-    return
+  // The bell is a question to the shop, not a membership: a guest asks it too.
+  let user = auth.currentUser
+  if (!user) {
+    try {
+      user = await ensureGuest()
+    } catch (err) {
+      showFeedback(err instanceof GuestError ? err.message : 'Could not open a session. Try again.', 'error')
+      return
+    }
   }
-  if (auth.currentUser.uid === sellerId) return
+  if (user.uid === sellerId) return
   try {
     await sendMessage(
-      auth.currentUser.uid,
+      user.uid,
       `🔔 Please notify me when “${p.name}” is back in stock.`,
       seller?.businessName || 'Seller',
-      myName.name || auth.currentUser.displayName || 'Buyer',
+      myName.name || user.displayName || 'Buyer',
       {
         productId: p.id,
         productName: p.name,
@@ -841,15 +854,20 @@ const handleSendMessage = async () => {
     return
   }
 
-  if (!auth.currentUser) {
-    setShowSignupSheet(true)
-    showFeedback(notify.messageSignInRequired, 'info')
-    return
+  // Asking is not a privilege: a guest asks, and the shop answers in the same thread.
+  let user = auth.currentUser
+  if (!user) {
+    try {
+      user = await ensureGuest()
+    } catch (err) {
+      showFeedback(err instanceof GuestError ? err.message : 'Could not open a session. Try again.', 'error')
+      return
+    }
   }
 
   try {
     await sendMessage(
-      auth.currentUser.uid,
+      user.uid,
       messageText.trim() || '📷 Photo',
       seller.businessName || 'Seller',
       shownName || myName.label,
@@ -1244,14 +1262,6 @@ const handleSignupForAction = async (provider: any) => {
                   {payStage === 'waiting' ? 'Waiting for your phone — keep this open' : 'Close'}
                 </button>
               </div>
-            ) : !auth.currentUser || auth.currentUser.isAnonymous ? (
-              <SignInPrompt
-                action="order"
-                returnTo={`/store/${slugParam}`}
-                productId={orderProduct?.id}
-                sellerSlug={slugParam}
-                onLeave={() => setOrderProduct(null)}
-              />
             ) : (
               <>
                 <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: '800', color: '#fff', textAlign: 'left' }}>
@@ -1326,11 +1336,10 @@ const handleSignupForAction = async (provider: any) => {
               )}
             </div>
 
-            {/* If user is signed in, show normal message input */}
-            {auth.currentUser ? (
-              <>
-                {/* Message Input */}
-                {draftMsg && (
+            {/* One composer, member or guest — asking is not a privilege */}
+            <>
+              {/* Message Input */}
+              {draftMsg && (
                   <span style={{ color: '#888', fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>📝 Saved as a draft — it stays in your Inbox until you send or cancel.</span>
                 )}
                 <textarea placeholder="Write your message..." value={messageText} onChange={e => setMessageText(e.target.value)}
@@ -1354,16 +1363,7 @@ const handleSignupForAction = async (provider: any) => {
                   style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
                   Send Message
                 </button>
-              </>
-            ) : (
-              <SignInPrompt
-                action="message"
-                returnTo={`/store/${slugParam}`}
-                productId={messageProduct?.id}
-                sellerSlug={slugParam}
-                onLeave={() => { saveMsgDraft(); setMessageProduct(null); setShowQuickReplies(false) }}
-              />
-            )}
+            </>
 
             {/* Cancel Button — the person's order to discard the draft */}
             <button onClick={() => { clearMsgDraft(); setGuestImageUrl(''); setMessageProduct(null); setShowQuickReplies(false) }}

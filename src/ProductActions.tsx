@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { auth } from './firebase'
+import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import { createCheckoutOrder } from './createBuyerOrder'
 import PawapayCheckout, { type Stage } from './PawapayCheckout'
 import { orderPriceNumber, orderQuantityNumber, type OrderLine } from './orderLines'
@@ -12,8 +12,6 @@ import { useBuyerName } from './useBuyerName'
 import { nameLabel } from './buyerName'
 import { detectSource } from './tracking'
 import { trackEvent } from './analytics'
-import { requireSignIn } from './signInGate'
-import SignInPrompt from './SignInPrompt'
 import QuickRepliesPanel from './QuickRepliesPanel'
 import { green, type CardProduct } from './productCardUtils'
 import { variantLabel, type Variant } from './productSheetUtils'
@@ -47,7 +45,6 @@ export default function ProductActions({
   orderQuantity,
   surface = 'nearby',
 }: Props) {
-  const navigate = useNavigate()
   /** What sellers call this buyer — pre-filled at checkout, remembered once they use it. */
   const myName = useBuyerName()
   const [buyerName, setBuyerName] = useState('')
@@ -120,21 +117,31 @@ export default function ProductActions({
   }
 
   const handleOrder = async () => {
-    if (!auth.currentUser) {
-      // Sign in first — then straight back to this product.
-      requireSignIn(navigate, {
-        action: 'order',
-        returnTo: window.location.pathname + window.location.search,
-        productId: orderProduct?.id,
-        sellerSlug: orderProduct?.sellerSlug,
-      })
-      return
+    // No wall, no password. The tap that means something is the sign-up: a visitor gets a real
+    // uid (the five-character rgID the phone gives them) and the order is theirs from then on.
+    // `ensureGuest` never mints over a session, so a member and an existing guest both pass through.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
-    if (orderProduct && orderProduct.sellerId === auth.currentUser.uid) {
+    if (orderProduct && orderProduct.sellerId === user.uid) {
       alert(notify.messageSelfBlock)
       return
     }
-    if (!shownName.trim() || !deliveryArea.trim() || !orderProduct) return
+    if (!orderProduct) return
+    if (!shownName.trim()) {
+      alert('Add your name so the seller knows who is buying.')
+      return
+    }
+    if (!deliveryArea.trim()) {
+      alert('Add a delivery area so the seller knows where to send it.')
+      return
+    }
     // The name they just confirmed at checkout becomes what every seller calls them, once.
     void myName.rememberIfNew(shownName, 'checkout')
     const sourcePlatform = detectSource()
@@ -151,7 +158,9 @@ export default function ProductActions({
     try {
       const { orderRef: orderDoc, orderId } = await createCheckoutOrder(orderProduct.sellerId, {
         buyerName: shownName.trim(),
-        buyerUid: auth.currentUser.uid,
+        buyerUid: user.uid,
+        // Only ever written when it is true: a member's order stays what it always was.
+        ...guestOrderFields(user),
         productName: orderProduct.name,
         productPrice: orderProduct.price,
         productId: orderProduct.id,
@@ -196,25 +205,26 @@ export default function ProductActions({
 
   const handleSendMessage = async () => {
     if ((!messageText.trim() && !photoUrl) || !messageProduct) return
-    if (auth.currentUser && messageProduct.sellerId === auth.currentUser.uid) {
+    // Asking is not a privilege: a guest asks, and the shop answers in the same thread.
+    // The tap is the sign-up: `ensureGuest` mints nothing over a session already open.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
+    }
+
+    if (messageProduct.sellerId === user.uid) {
       alert(notify.messageSelfBlock)
       return
     }
 
-    if (!auth.currentUser || auth.currentUser.isAnonymous) {
-      // No guest shortcuts any more — a real account is what lets the seller reply.
-      requireSignIn(navigate, {
-        action: 'message',
-        returnTo: window.location.pathname + window.location.search,
-        productId: messageProduct.id,
-        sellerSlug: messageProduct.sellerSlug,
-      })
-      return
-    }
-
-    // Signed-in flow — lands in the shared conversation with the seller.
+    // One flow, member or guest: it lands in the shared conversation with the seller.
     try {
-      const buyerUid = auth.currentUser.uid
+      const buyerUid = user.uid
       await sendConversationMessage(
         messageProduct.sellerId,
         buyerUid,
@@ -333,20 +343,13 @@ export default function ProductActions({
                   style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #333', marginBottom: '12px', boxSizing: 'border-box', fontSize: '14px', background: '#111', color: '#fff' }} />
                 <textarea placeholder="Write a message to the seller (optional)" value={orderMessage} onChange={e => setOrderMessage(e.target.value)}
                   style={{ width: '100%', minHeight: '80px', padding: '12px', borderRadius: '8px', border: '1px solid #333', marginBottom: '20px', boxSizing: 'border-box', fontSize: '14px', background: '#111', color: '#fff', resize: 'vertical' }} />
-                {auth.currentUser ? (
-                  <button onClick={handleOrder}
+                <p style={{ margin: '0 0 10px', color: '#777', fontSize: 12, textAlign: 'left' }}>
+                  No account needed. We keep the order for you and give you a code to track it.
+                </p>
+                <button onClick={handleOrder}
                     style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
                     Pay &amp; send order · UGX {(orderPriceNumber(orderProduct.price) * orderQuantityNumber(quantity)).toLocaleString('en-US')}
                   </button>
-                ) : (
-                  <SignInPrompt
-                    action="order"
-                    returnTo={window.location.pathname + window.location.search}
-                    productId={orderProduct?.id}
-                    sellerSlug={orderProduct?.sellerSlug}
-                    onLeave={closeOrder}
-                  />
-                )}
                 <button onClick={closeOrder}
                   style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>
                   Cancel
@@ -391,9 +394,8 @@ export default function ProductActions({
               </div>
             )}
 
-            {auth.currentUser ? (
-              <>
-                {draftMsg && (
+            <>
+              {draftMsg && (
                   <span style={{ color: '#888', fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>📝 Saved as a draft — it stays in your Inbox until you send or cancel.</span>
                 )}
                 <textarea placeholder="Write your message..." value={messageText} onChange={e => setMessageText(e.target.value)}
@@ -415,16 +417,7 @@ export default function ProductActions({
                   style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
                   Send Message
                 </button>
-              </>
-            ) : (
-              <SignInPrompt
-                action="message"
-                returnTo={window.location.pathname + window.location.search}
-                productId={messageProduct?.id}
-                sellerSlug={messageProduct?.sellerSlug}
-                onLeave={closeMessageModal}
-              />
-            )}
+            </>
 
             <button onClick={() => { clearMsgDraft(); setPhotoUrl(''); setShowQuickReplies(false); onCloseMessage() }}
               style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>

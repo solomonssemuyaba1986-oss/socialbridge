@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { doc, getDoc } from 'firebase/firestore'
 import { auth, db } from './firebase'
+import { ensureGuest, GuestError } from './guest'
 import { useBag } from './useBag'
 import { useSellerLive } from './sellerLive'
 import FloatingBag from './FloatingBag'
@@ -63,21 +64,21 @@ function BuyerHome() {
   const firstName = (user?.displayName || '').trim().split(/\s+/)[0] || ''
   const searches = recentSearches(user?.uid || null)
   const unread = unreadMessages + unreadBuyerConvo
-  /** Anonymous accounts count as logged out — the inbox needs a real account. */
-  const isGuest = !user || user.isAnonymous
-
-  /** The inbox is the one thing a guest can't have yet, so it asks nicely. */
+  /**
+   * Both doors belong to a guest as much as to a member now: their orders are tracked by the
+   * five-character code on the order itself, and their chats live in the same inbox. Only a
+   * visitor with no session at all is asked to open one — and the tap is the sign-up.
+   */
   const openInbox = () => {
-    if (isGuest) {
+    if (!user) {
       requireSignIn(navigate, { action: 'inbox', returnTo: '/inbox' })
       return
     }
     navigate('/inbox')
   }
 
-  /** Orders need a real account — a guest is asked once and returned straight here. */
   const openOrders = () => {
-    if (isGuest) {
+    if (!user) {
       requireSignIn(navigate, { action: 'inbox', returnTo: '/my-orders' })
       return
     }
@@ -158,17 +159,22 @@ function BuyerHome() {
   }
 
   const notifyHomeProduct = async (p: CardProduct) => {
-    const uid = auth.currentUser?.uid
-    if (!uid || auth.currentUser?.isAnonymous) {
-      requireSignIn(navigate, { action: 'message', returnTo: '/home', productId: p.id, sellerSlug: p.sellerSlug })
-      return
+    // The bell is a question to the shop, not a membership: a guest asks it too.
+    let buyer = auth.currentUser
+    if (!buyer) {
+      try {
+        buyer = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
-    if (p.sellerId === uid) return
+    if (p.sellerId === buyer.uid) return
     try {
       await sendConversationMessage(
         p.sellerId,
-        uid,
-        uid,
+        buyer.uid,
+        buyer.uid,
         `🔔 Please notify me when “${p.name}” is back in stock.`,
         p.businessName || 'Seller',
         user?.displayName || 'Buyer',

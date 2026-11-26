@@ -157,8 +157,10 @@ function App() {
       {/* The buyer's home — **Unknown**, the discovery shelf. Open to guests too. */}
       <Route path="/home" element={<BuyerHome />} />
       {/* The buyer's own orders — every shop, one list. The seller's screen stays at /orders.
-          A real account only: an anonymous guest has no orders to show. */}
-      <Route path="/my-orders" element={signedIn && !isGuest ? <BuyerOrders /> : <Navigate to="/" />} />
+          A guest is a buyer too: their rgID is the uid the orders were placed under, and the
+          phone has always shown them this list. Only a visitor (no session at all) has nothing
+          to show, and they are sent to the market as before. */}
+      <Route path="/my-orders" element={signedIn ? <BuyerOrders /> : <Navigate to="/" />} />
       {/* The buyer's own page — who they are to us, what is kept and where it lives. Open to guests
           too (they see what this phone holds), and the one place a buyer can sign out. */}
       <Route path="/profile" element={<ProfilePage />} />

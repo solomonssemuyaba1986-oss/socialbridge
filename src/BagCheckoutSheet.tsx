@@ -3,6 +3,7 @@ import { auth } from './firebase'
 import { useBuyerName } from './useBuyerName'
 import { nameLabel } from './buyerName'
 import { createCheckoutOrder } from './createBuyerOrder'
+import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import PawapayCheckout, { type PaymentOutcome, type Stage } from './PawapayCheckout'
 import { groupBagForCheckout, shopCheckoutWords, type BagCheckoutItem, type ShopCheckout } from './bagCheckout'
 import { combineOrderLines, type OrderLine } from './orderLines'
@@ -98,9 +99,16 @@ export default function BagCheckoutSheet({
 
   const startPayment = async () => {
     setError('')
-    if (!auth.currentUser) {
-      setError('Sign in to pay for your bag.')
-      return
+    // Nobody is asked to make an account: paying mints a guest (`ensureGuest` never mints over a
+    // session), and the order carries the flag that tells the seller to answer on the order itself.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        setError(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
     if (!shownName.trim()) {
       setError('Add your name so the seller knows who is buying.')
@@ -126,7 +134,9 @@ export default function BagCheckoutSheet({
       const combined = combineOrderLines(lines)
       const { orderRef, orderId } = await createCheckoutOrder(current.sellerId, {
         buyerName: shownName.trim(),
-        buyerUid: auth.currentUser.uid,
+        buyerUid: user.uid,
+        // Only ever written when it is true: a member's order stays what it always was.
+        ...guestOrderFields(user),
         productName: combined.productName,
         productPrice: combined.productPrice,
         quantity: combined.quantity,
@@ -236,6 +246,11 @@ export default function BagCheckoutSheet({
             <p style={{ margin: '0 0 12px', color: '#777', fontSize: 12 }}>
               Sellers see you as <strong style={{ color: green }}>{nameLabel(shownName)}</strong>
             </p>
+            {!auth.currentUser && (
+              <p style={{ margin: '0 0 12px', color: '#777', fontSize: 12 }}>
+                No account needed. You get a five-character code to track, confirm and rate this order.
+              </p>
+            )}
             <input placeholder="Delivery area e.g. Nakawa, Kampala" value={deliveryArea} onChange={event => setDeliveryArea(event.target.value)} style={inputStyle} />
             <textarea placeholder="Anything the seller should know? (optional)" value={buyerNote} onChange={event => setBuyerNote(event.target.value)} style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }} />
 

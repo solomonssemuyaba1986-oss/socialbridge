@@ -31,6 +31,8 @@ import { returnIsOpen, returnStateWords } from './returnPolicy'
 import { deliveredAtMsOf, returnLineForOrder } from './returnView'
 import { useNow } from './useNow'
 import ReturnSheet from './ReturnSheet'
+import GuestOrderActions from './GuestOrderActions'
+import { guestLabel, isGuestNow } from './guest'
 
 /** In plain words — `pending`, `paid` and `awaiting_payment` mean nothing to a buyer. */
 const FILTERS: { key: BuyerOrderFilter; label: string }[] = [
@@ -303,6 +305,12 @@ function BuyerOrders() {
               ? 'Everything you order will show up here.'
               : `${orders.length} order${orders.length === 1 ? '' : 's'}${stillComing > 0 ? ` · ${stillComing} still coming` : ''}${updatedCount > 0 ? ` · ${updatedCount} updated` : ''}`}
         </p>
+
+        {isGuestNow() && (
+          <p style={{ margin: '-8px 0 16px', color: '#ffcc33', fontSize: 12, fontWeight: 700 }}>
+            👤 {guestLabel(uid)} · no account needed. Say yes or no and get your handover code right on the order below.
+          </p>
+        )}
 
         {error ? (
           <Notice
@@ -636,6 +644,22 @@ function OrderRow({
           )}
         </div>
       </div>
+
+      {/* 🎟️ The guest's own two answers and the three digits at the door. A member's order
+          renders nothing here (`buyerGuest` is absent), which is why the same row can serve both. */}
+      <GuestOrderActions
+        order={{
+          id: order.id,
+          sellerId: order.sellerId,
+          status: order.status,
+          placedMs,
+          createdAt: order.createdAt,
+          buyerGuest: order.buyerGuest,
+          guestConfirmedAt: order.guestConfirmedAt,
+          handoverVerifiedAt: order.handoverVerifiedAt,
+          receivedAt: order.receivedAt,
+        }}
+      />
 
       {/* ⭐ The three-day fallback: a delivery that is a few days old and still unrated. One tap and
           the rating is in — no form, no page to visit. Offered once per order, ever

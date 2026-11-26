@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo, type CSSProperties, type ChangeEv
 import { useNavigate } from 'react-router-dom'
 import { collection, getDocs, query, where, doc, onSnapshot } from 'firebase/firestore'
 import { db, auth } from './firebase'
+import { ensureGuest, GuestError } from './guest'
 import { detectSource } from './tracking'
 import { trackEvent } from './analytics'
 import { useBag } from './useBag'
@@ -14,8 +15,7 @@ import BagCheckoutSheet from './BagCheckoutSheet'
 import { bagCheckoutLabel, groupBagForCheckout, isHeld, type BagCheckoutItem } from './bagCheckout'
 import { getConversationId, sendConversationMessage } from './useConversation'
 import { notify } from './notifications'
-import { consumePendingAction, requireSignIn } from './signInGate'
-import SignInPrompt from './SignInPrompt'
+import { consumePendingAction } from './signInGate'
 // One number format for the whole app: ✓ bought (and ♥ likes) abbreviate to K/M.
 import { formatCount } from './productCardUtils'
 import type { CardProduct } from './productCardUtils'
@@ -393,10 +393,7 @@ function BagPage() {
   const openOrder = async (item: typeof items[number]) => {
     const sid = await resolveSellerId(item.sellerSlug, item.sellerId)
     if (!sid) { alert('Could not find this seller. They may have closed their store.'); return }
-    if (!auth.currentUser || auth.currentUser.isAnonymous) {
-      requireSignIn(navigate, { action: 'order', returnTo: '/bag', productId: item.productId })
-      return
-    }
+    // No sign-in wall: the checkout mints a guest on the tap that pays (see `BagCheckoutSheet`).
     trackEvent('checkout_started', { size: 1 })
     setCheckoutIncludeHeld(true)
     setCheckoutIds([item.productId])
@@ -404,10 +401,6 @@ function BagPage() {
 
   /** The total's one button: every ready line, grouped into one payment per shop. */
   const openBagCheckout = () => {
-    if (!auth.currentUser || auth.currentUser.isAnonymous) {
-      requireSignIn(navigate, { action: 'order', returnTo: '/bag' })
-      return
-    }
     trackEvent('checkout_started', { size: items.length })
     setCheckoutIncludeHeld(false)
     setCheckoutIds(items.map(item => item.productId))
@@ -469,29 +462,30 @@ function BagPage() {
 
   const handleSendMessage = async () => {
     if ((!messageText.trim() && !guestImageUrl) || !messageTarget) return
-    if (auth.currentUser && messageTarget.sellerId === auth.currentUser.uid) {
+    // Asking is not a privilege: a guest asks, and the shop answers in the same thread.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
+    }
+    if (messageTarget.sellerId === user.uid) {
       alert(notify.messageSelfBlock)
       return
     }
-    if (!auth.currentUser || auth.currentUser.isAnonymous) {
-      // Sign in with a real account — that is how the seller can reply to you.
-      requireSignIn(navigate, {
-        action: 'message',
-        returnTo: '/bag',
-        productId: messageTarget.id,
-      })
-      return
-    }
-    // Signed-in flow
+    // One flow, member or guest.
     try {
-      const buyerUid = auth.currentUser.uid
+      const buyerUid = user.uid
       await sendConversationMessage(
         messageTarget.sellerId,
         buyerUid,
         buyerUid,
         messageText.trim() || (guestImageUrl ? '📷 Photo' : '🛍️ Product'),
         messageTarget.businessName || 'Seller',
-        auth.currentUser.displayName || myName.label,
+        user.displayName || myName.label,
         {
           ...(guestImageUrl ? { imageUrl: guestImageUrl, type: 'image' } : {}),
           productId: messageTarget.id,
@@ -596,7 +590,7 @@ function BagPage() {
             them: the bag follows them, and it is the moment their interest gets counted. */}
         {(!auth.currentUser || auth.currentUser.isAnonymous) && (
           <p style={{ margin: '0 0 16px', color: '#888', fontSize: 13 }}>
-            📱 Saved on this phone. Sign in when you order and it comes with you.
+            📱 Saved in this browser. No account needed to order — you get a code to track it.
           </p>
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -779,10 +773,9 @@ function BagPage() {
               </div>
             )}
 
-            {auth.currentUser ? (
-              <>
-                {/* Message Input */}
-                {draftMsg && (
+            <>
+              {/* Message Input */}
+              {draftMsg && (
                   <span style={{ color: '#888', fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>📝 Saved as a draft — it stays in your Inbox until you send or cancel.</span>
                 )}
                 <textarea placeholder="Write your message..." value={messageText} onChange={e => setMessageText(e.target.value)}
@@ -804,15 +797,7 @@ function BagPage() {
                   style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
                   Send Message
                 </button>
-              </>
-            ) : (
-              <SignInPrompt
-                action="message"
-                returnTo="/bag"
-                productId={messageTarget?.id}
-                onLeave={closeMessageModal}
-              />
-            )}
+            </>
 
             <button onClick={() => { clearMsgDraft(); setGuestImageUrl(''); setMessageTarget(null); setShowQuickReplies(false) }}
               style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>

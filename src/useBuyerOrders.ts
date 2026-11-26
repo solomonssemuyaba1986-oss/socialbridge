@@ -63,6 +63,22 @@ export interface BuyerOrder {
   returnRequestedAt?: number
   returnUpdatedAt?: number
   returnDecidedAt?: number
+
+  /**
+   * 🎟️ The guest's own fields — the ones `firestore.rules` lets a buyer who is
+   * anonymous write on their own order: the two answers and the tick at the door.
+   * A member's order carries none of them, so a row can serve both without a branch.
+   */
+  buyerGuest?: boolean
+  buyerPhone?: string
+  /** "Yes, bring it" — the buyer's own clock, inside the five-hour window. */
+  guestConfirmedAt?: unknown
+  /** "No, do not" — and the word that says who did it. */
+  cancelledBy?: string
+  cancelledAt?: unknown
+  /** "That was my code" — written with `receivedAt`/`receivedBy` in the same move. */
+  handoverVerifiedAt?: unknown
+  receivedAt?: unknown
 }
 
 /** How many orders the first screen carries, and how many more each tap adds. */
@@ -87,10 +103,16 @@ function toMs(value: unknown): number {
   return 0
 }
 
-/** A real account, or null — anonymous accounts are guests and have no orders. */
-function realUid(user: { uid: string; isAnonymous: boolean } | null): string | null {
-  if (!user || user.isAnonymous) return null
-  return user.uid
+/**
+ * The uid whose orders these are — **guests included**.
+ *
+ * An rgID is a real Firebase account with a real uid, and the phone has always shown
+ * a guest their own orders (`collectionGroup('orders').where('buyerUid','==',uid)`,
+ * rules:11-14). Refusing to read them here was the web telling a buyer who had just
+ * paid that they had never ordered anything.
+ */
+function ordersUid(user: { uid: string } | null): string | null {
+  return user?.uid || null
 }
 
 /**
@@ -161,7 +183,7 @@ export function useBuyerOrders() {
   const [hasMore, setHasMore] = useState(false)
   const [pageSize, setPageSize] = useState(BUYER_ORDERS_PAGE)
   const [reloadToken, setReloadToken] = useState(0)
-  const [uid, setUid] = useState<string | null>(realUid(auth.currentUser))
+  const [uid, setUid] = useState<string | null>(ordersUid(auth.currentUser))
   /** 'feed' = the one-shot index query; 'slow' = per-shop reads while it isn't available. */
   const modeRef = useRef<'feed' | 'slow'>('feed')
 
@@ -184,8 +206,8 @@ export function useBuyerOrders() {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, user => {
-      // Anonymous accounts are guests everywhere else — they cannot have placed an order.
-      setUid(realUid(user))
+      // A guest's rgID is a uid too — their orders are theirs, exactly as on the phone.
+      setUid(ordersUid(user))
     })
     return () => unsub()
   }, [])

@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo, useRef, useCallback, type ChangeEvent } f
 import { collection, getDocs, doc, getDoc } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from './firebase'
+import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import { useNavigate } from 'react-router-dom'
 import { detectSource } from './tracking'
 import { trackEvent } from './analytics'
@@ -24,7 +25,6 @@ import { uploadImageToCloudinary } from './uploadImage'
 import { getConversationId, sendConversationMessage } from './useConversation'
 import { notify } from './notifications'
 import { consumePendingAction, requireSignIn } from './signInGate'
-import SignInPrompt from './SignInPrompt'
 import FloatingBag from './FloatingBag'
 import { formatCount, toMillis } from './productCardUtils'
 import {
@@ -523,21 +523,29 @@ function BrowsePage() {
   }, [products, handleToggleLike])
 
   const handleOrder = async () => {
-    if (!auth.currentUser) {
-      // Sign in first — then come straight back to this product.
-      requireSignIn(navigate, {
-        action: 'order',
-        returnTo: '/browse',
-        productId: orderProduct?.id,
-        sellerSlug: orderProduct?.sellerSlug,
-      })
-      return
+    // No wall, no password: the tap that means something mints the guest (the rgID).
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
-    if (orderProduct && orderProduct.sellerId === auth.currentUser.uid) {
+    if (orderProduct && orderProduct.sellerId === user.uid) {
       alert(notify.messageSelfBlock)
       return
     }
-    if (!shownName.trim() || !deliveryArea.trim() || !orderProduct) return
+    if (!orderProduct) return
+    if (!shownName.trim()) {
+      alert('Add your name so the seller knows who is buying.')
+      return
+    }
+    if (!deliveryArea.trim()) {
+      alert('Add a delivery area so the seller knows where to send it.')
+      return
+    }
     // Checkout is where a buyer tells us what to call them — remember it once, silently.
     void myName.rememberIfNew(shownName, 'checkout')
     const sourcePlatform = detectSource()
@@ -554,7 +562,9 @@ function BrowsePage() {
     try {
       const { orderRef: orderDoc, orderId } = await createCheckoutOrder(orderProduct.sellerId, {
         buyerName: shownName.trim(),
-        buyerUid: auth.currentUser.uid,
+        buyerUid: user.uid,
+        // Only ever written when it is true: a member's order stays what it always was.
+        ...guestOrderFields(user),
         productName: orderProduct.name,
         productPrice: orderProduct.price,
         productId: orderProduct.id,
@@ -629,23 +639,23 @@ function BrowsePage() {
 
   const handleSendMessage = async () => {
     if ((!messageText.trim() && !guestImageUrl) || !messageProduct) return
-    if (auth.currentUser && messageProduct.sellerId === auth.currentUser.uid) {
+    // Asking is not a privilege: a guest asks, and the shop answers in the same thread.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
+    }
+    if (messageProduct.sellerId === user.uid) {
       alert(notify.messageSelfBlock)
       return
     }
-    if (!auth.currentUser || auth.currentUser.isAnonymous) {
-      // Sign in with a real account — that is how the seller can reply to you.
-      requireSignIn(navigate, {
-        action: 'message',
-        returnTo: '/browse',
-        productId: messageProduct.id,
-        sellerSlug: messageProduct.sellerSlug,
-      })
-      return
-    }
-    // Signed-in flow
+    // One flow, member or guest.
     try {
-      const buyerUid = auth.currentUser.uid
+      const buyerUid = user.uid
       await sendConversationMessage(
         messageProduct.sellerId,
         buyerUid,
@@ -687,25 +697,25 @@ function BrowsePage() {
    * exactly what was wanted — and when it returns, the same thread is where the buyer can tap Buy.
    */
   const handleNotifyBack = async (p: Product) => {
-    const uid = auth.currentUser?.uid
-    if (!uid || auth.currentUser?.isAnonymous) {
-      requireSignIn(navigate, {
-        action: 'message',
-        returnTo: '/browse',
-        productId: p.id,
-        sellerSlug: p.sellerSlug,
-      })
-      return
+    // The bell is a question to the shop, not a membership: a guest asks it too.
+    let user = auth.currentUser
+    if (!user) {
+      try {
+        user = await ensureGuest()
+      } catch (err) {
+        alert(err instanceof GuestError ? err.message : 'Could not open a session. Try again.')
+        return
+      }
     }
-    if (p.sellerId === uid) return
+    if (p.sellerId === user.uid) return
     try {
       await sendConversationMessage(
         p.sellerId,
-        uid,
-        uid,
+        user.uid,
+        user.uid,
         `🔔 Please notify me when “${p.name}” is back in stock.`,
         p.businessName || 'Seller',
-        myName.name || auth.currentUser?.displayName || 'Buyer',
+        myName.name || user.displayName || 'Buyer',
         {
           productId: p.id,
           productName: p.name,
@@ -1668,14 +1678,6 @@ function BrowsePage() {
                   {payStage === 'waiting' ? 'Waiting for your phone — keep this open' : 'Close'}
                 </button>
               </div>
-            ) : !auth.currentUser || auth.currentUser.isAnonymous ? (
-              <SignInPrompt
-                action="order"
-                returnTo="/browse"
-                productId={orderProduct?.id}
-                sellerSlug={orderProduct?.sellerSlug}
-                onLeave={() => setOrderProduct(null)}
-              />
             ) : (
               <>
                 <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: '800', color: '#fff', textAlign: 'left' }}>
@@ -1746,10 +1748,9 @@ function BrowsePage() {
             )}
 
 
-            {auth.currentUser ? (
-              <>
-                {/* Message Input */}
-                {draftMsg && (
+            <>
+              {/* Message Input */}
+              {draftMsg && (
                   <span style={{ color: '#888', fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
                     📝 Saved as a draft — it stays in your Inbox until you send or cancel.
                   </span>
@@ -1773,16 +1774,7 @@ function BrowsePage() {
                   style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
                   Send Message
                 </button>
-              </>
-            ) : (
-              <SignInPrompt
-                action="message"
-                returnTo="/browse"
-                productId={messageProduct?.id}
-                sellerSlug={messageProduct?.sellerSlug}
-                onLeave={closeMessageModal}
-              />
-            )}
+            </>
 
             <button onClick={cancelMessageModal}
               style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>

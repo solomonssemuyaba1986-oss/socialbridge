@@ -52,15 +52,13 @@ function BuyerTabs() {
   if (OFF_LIMITS.includes(location.pathname)) return null
 
   const user = auth.currentUser
-  /** Anonymous accounts are guests everywhere else — they are here too. */
-  const isGuest = !user || user.isAnonymous
   /** The bell, counted exactly as BuyerHome counts it: messages plus their own open chats. */
   const inboxUnread = unreadMessages + unreadBuyerConvo
 
   const onTab = (item: BuyerNavItem) => {
-    if (item.needsAccount && isGuest) {
-      // Not signed in at all → asked nicely, then brought back to this very tab. Same wording the
-      // buyer's home uses for the same door (`BuyerHome.openOrders`).
+    if (item.needsAccount && !user) {
+      // No session at all — not even the guest one — so the tab asks nicely and comes back here.
+      // A guest (an anonymous uid) owns the Inbox and My Orders exactly as a member does.
       requireSignIn(navigate, { action: 'inbox', returnTo: item.path })
       return
     }
