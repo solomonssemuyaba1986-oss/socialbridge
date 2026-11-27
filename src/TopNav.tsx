@@ -6,6 +6,7 @@ import { notify } from './notifications'
 import { useSellerLive } from './sellerLive'
 import { resolveLanding, setRole, MARKET_HOME } from './role'
 import ContinueAs from './ContinueAs'
+import AccountSheet from './AccountSheet'
 
 function TopNav({ variant = 'default' }: { variant?: 'default' | 'bag' }) {
   const navigate = useNavigate()
@@ -30,6 +31,8 @@ function TopNav({ variant = 'default' }: { variant?: 'default' | 'bag' }) {
 
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [loginLoading, setLoginLoading] = useState('')
+  /** The new door (`AccountSheet`): two providers, one code, and the same account the phone app has. */
+  const [showAccount, setShowAccount] = useState(false)
 
   const handleSocialSignIn = async (provider: AuthProvider, name: string) => {
     setLoginLoading(name)
@@ -45,8 +48,10 @@ function TopNav({ variant = 'default' }: { variant?: 'default' | 'bag' }) {
     }
   }
 
-  const handleSignUpClick = () => {
-    navigate('/signin', { state: { scrollToProviders: true } })
+  /** The sheet says "You are in."; the nav finishes what the person came for. */
+  const handleAccountDone = () => {
+    setShowAccount(false)
+    void afterAuth()
   }
 
   /** After any sign-in: finish what they were doing, else land on their own home. */
@@ -95,19 +100,15 @@ function TopNav({ variant = 'default' }: { variant?: 'default' | 'bag' }) {
                 style={{ background: 'transparent', color: '#fff', border: '1px solid #333', padding: '8px 16px', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
                 Log in
               </button>
-              <button onClick={handleSignUpClick}
+              <button onClick={() => setShowAccount(true)}
                 style={{ background: green, color: '#000', border: 'none', padding: '8px 16px', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 13 }}>
-                Sign up
+                Sign in
               </button>
             </>
           )}
 
           {user && (
             <>
-              <button onClick={() => navigate('/news')} title="Rachett News & Updates"
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', color: '#fff', border: '1px solid #333', padding: '8px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 13 }}>
-                📰 News
-              </button>
               <button onClick={() => navigate('/inbox')} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', color: '#fff', border: '1px solid #333', padding: '8px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 13 }}>
                 💬 Inbox
                 {inboxUnread > 0 && (
@@ -205,6 +206,14 @@ function TopNav({ variant = 'default' }: { variant?: 'default' | 'bag' }) {
           </div>
         </div>
       )}
+
+      {/* The one door: Google or a code by text, remembered next time, same account as the app. */}
+      <AccountSheet
+        open={showAccount}
+        mode="signIn"
+        onClose={() => setShowAccount(false)}
+        onDone={handleAccountDone}
+      />
     </>
   )
 }

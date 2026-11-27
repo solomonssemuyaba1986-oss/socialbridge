@@ -230,7 +230,10 @@ function compiled(name) {
     const nav = src('sellerNav.ts')
     assert.ok(/label: 'News & Updates', path: '\/news'/.test(nav), 'a seller is an account holder too')
     const top = src('TopNav.tsx')
-    assert.ok(/navigate\('\/news'\)/.test(top))
+    // The top bar's slot now belongs to feedback; News & Updates still has its seller-nav entry,
+    // its route and the profile card, so nothing lost a door — the bar just stopped repeating it.
+    assert.ok(/navigate\('\/feedback'\)/.test(top), 'the top bar offers feedback')
+    assert.ok(!/📰 News/.test(top), 'the News tab is not in the top bar any more')
     const news = src('NewsPage.tsx')
     assert.ok(/PhoneVerifyForm/.test(news) && /Add Google email/.test(news))
     assert.ok(/nine-day reminder/i.test(news))

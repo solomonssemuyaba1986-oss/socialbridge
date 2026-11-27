@@ -38,9 +38,23 @@ export type OtpVerifyResult =
   | { ok: true; token: string; uid: string; phone: string; created: boolean }
   | { ok: false; error: string; reason?: string }
 
+/**
+ * What `/api/otp/lookup` answers with: whether the number already belongs to an account
+ * (`linked`), and whether a *shop* uses it as its WhatsApp contact (`shop`) — a number that is on
+ * rachett without being an account, so "you are not on rachett" would be a lie.
+ *
+ * `known: false` is not a failure of the person's: an old deployment, a rate limit or a dropped
+ * connection all mean "could not check", and the code is sent anyway. A check that cannot run must
+ * never be the reason nobody can get in.
+ */
+export type OtpLookupResult =
+  | { known: true; linked: boolean; shop: boolean }
+  | { known: false; error: string }
+
 const NETWORK_ERROR = 'Network error. Check your connection and try again.'
 const SEND_ERROR = 'We could not send that code. Please try again.'
 const VERIFY_ERROR = 'We could not verify that code. Please try again.'
+const LOOKUP_ERROR = 'We could not check that number just now. Try again in a moment.'
 
 /** Pure: what a send response means. Exported so a harness can hand it any status and body. */
 export function readSendResponse(status: number, data: unknown): OtpSendResult {
@@ -131,5 +145,43 @@ export async function verifyOtp(
   } catch (err) {
     console.warn('OTP verify failed:', err)
     return { ok: false, error: NETWORK_ERROR }
+  }
+}
+
+/** Pure: what a lookup response means. Only a 2xx is an answer; everything else is "could not check". */
+export function readLookupResponse(status: number, data: unknown): OtpLookupResult {
+  const body = (data || {}) as { linked?: unknown; shop?: unknown; error?: unknown }
+  if (status >= 200 && status < 300) {
+    return { known: true, linked: body.linked === true, shop: body.shop === true }
+  }
+  return {
+    known: false,
+    error: typeof body.error === 'string' && body.error ? body.error : LOOKUP_ERROR,
+  }
+}
+
+/**
+ * POST /api/otp/lookup — "does this number already belong to an account?"
+ *
+ * This exists because the phone door has two jobs that used to be one. `verify` finds an account
+ * if there is one and *makes* one otherwise, so a person who meant "log me back in" and mistyped a
+ * digit was quietly handed a second, empty account. The client cannot tell those apart from a
+ * token, and it must not be able to: the answer comes from the server, which owns the directory.
+ *
+ * It never signs anybody in and never says who — `{ linked, shop }` and nothing else. A refusal of
+ * any kind (old deployment, rate limit, dropped connection) is `known: false`, and the caller sends
+ * the code anyway: a check that cannot run must never be the reason nobody can get in.
+ */
+export async function lookupOtp(phone: string): Promise<OtpLookupResult> {
+  try {
+    const res = await fetch(`${OTP_BASE}/api/otp/lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    })
+    return readLookupResponse(res.status, await readJson(res))
+  } catch (err) {
+    console.warn('OTP lookup failed:', err)
+    return { known: false, error: NETWORK_ERROR }
   }
 }

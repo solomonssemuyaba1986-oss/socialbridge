@@ -18,15 +18,9 @@ import { draftAge, draftLabel, type DraftMeta } from './draftStore'
 import SellerTabs from './SellerTabs'
 import { useSellerLive } from './sellerLive'
 import { trackEvent } from './analytics'
+import { maskPhone } from './rememberedAccount'
 
 const green = '#adff2f'
-
-function maskPhone(phone?: string): string {
-  if (!phone) return 'N/A'
-  const digits = phone.replace(/\D/g, '')
-  if (digits.length < 7) return '****'
-  return digits.substring(0, 4) + '****' + digits.slice(-2)
-}
 
 function formatTime(createdAt: { toDate?: () => Date } | null | undefined): string {
   if (!createdAt?.toDate) return ''
@@ -616,7 +610,7 @@ function Inbox() {
                         const msgs = selected.guestMessages && selected.guestMessages.length > 0 ? selected.guestMessages : [selected.guest]
                         return (
                           <div style={{ marginBottom: '12px', padding: '12px', background: '#1a1a1a', borderRadius: '10px', border: '1px solid #2a2a2a' }}>
-                            {msgs.map((g: any, gi: number) => (
+                            {msgs.map((g: SellerMessage, gi: number) => (
                               <div key={g.id || gi} style={{ marginBottom: gi < msgs.length - 1 ? 10 : 0, paddingBottom: gi < msgs.length - 1 ? 10 : 0, borderBottom: gi < msgs.length - 1 ? '1px solid #222' : 'none' }}>
                                 {g.productName && (
                                   <div style={{ color: green, fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
