@@ -796,7 +796,7 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
                 <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#12210d', border: `2px solid ${green}`, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: 24 }}>
                   📦
                 </div>
-                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Pay &amp; send order</h3>
+                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Send order</h3>
                 <p style={{ color: '#777', fontSize: 12, margin: '0 0 14px', textAlign: 'left' }}>
                   Ref: <span style={{ color: green, fontWeight: '800' }}>{orderRef || 'RT-...'}</span> · {sellerName || 'the seller'} is only told once the order is sent.
                 </p>
@@ -846,7 +846,7 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
                   style={{ width: '100%', minHeight: '100px', padding: '12px', borderRadius: '8px', border: '1px solid #333', marginBottom: '24px', boxSizing: 'border-box', fontSize: '14px', background: '#111', color: '#fff', resize: 'vertical' }} />
                 <button onClick={handleBuyNow}
                   style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
-                  Pay &amp; send order · UGX {(orderPriceNumber(activeOrderProduct.productPrice || '') * orderQuantityNumber(quantity)).toLocaleString('en-US')}
+                  Send order · UGX {(orderPriceNumber(activeOrderProduct.productPrice || '') * orderQuantityNumber(quantity)).toLocaleString('en-US')}
                 </button>
                 <button onClick={closeOrderSheet}
                   style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>

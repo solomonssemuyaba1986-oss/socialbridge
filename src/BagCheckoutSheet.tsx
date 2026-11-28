@@ -64,7 +64,7 @@ export default function BagCheckoutSheet({
   items,
   missingProducts,
   includeHeld,
-  title = 'Pay & send order',
+  title = 'Send order',
   onClose,
   onPaidLines,
 }: Props) {
@@ -266,7 +266,7 @@ export default function BagCheckoutSheet({
                 ? 'Nothing ready to pay'
                 : shopTotal > 1
                   ? `Pay shop ${shopNumber} of ${shopTotal} · UGX ${(current?.total || summary.readyTotal).toLocaleString('en-US')}`
-                  : `Pay & send order · UGX ${summary.readyTotal.toLocaleString('en-US')}`}
+                  : `Send order · UGX ${summary.readyTotal.toLocaleString('en-US')}`}
             </button>
             <p style={{ margin: '8px 0 0', color: '#555', fontSize: 11, lineHeight: 1.5, textAlign: 'center' }}>
               The seller is only told once this shop's payment succeeds.

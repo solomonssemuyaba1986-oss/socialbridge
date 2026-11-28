@@ -33,6 +33,16 @@ export const ORDER_TABS: readonly OrderTab[] = [
   { key: 'out_of_stock', label: 'Out of stock' },
 ] as const
 
+/**
+ * The chips this page draws: **New, Delivered, Cancelled, Out of stock**.
+ *
+ * `paid` is deliberately absent, not deleted — pawaPay has no live keys, cash on delivery is this
+ * MVP's only payment, and a COD order never becomes paid by the rail, so the chip would sit at
+ * zero for ever. `ORDER_TABS`, `tabFor`, `orderTab` and `tabCounts` keep the word and its rules;
+ * putting the chip back is adding it to this list.
+ */
+export const SHOWN_ORDER_TABS: readonly OrderTab[] = ORDER_TABS.filter(tab => tab.key !== 'paid')
+
 /** What the page says when a shelf is empty — the phone's own sentences, one per tab. */
 export const ORDER_TAB_EMPTY: Record<OrderTabKey, string> = {
   new: 'A new order appears here the moment a buyer sends one.',

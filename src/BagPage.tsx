@@ -739,7 +739,7 @@ function BagPage() {
           items={checkoutItems}
           missingProducts={missingProducts}
           includeHeld={checkoutIncludeHeld}
-          title={checkoutIncludeHeld ? 'Buy this item' : 'Pay & send order'}
+          title={checkoutIncludeHeld ? 'Buy this item' : 'Send order'}
           onClose={() => setCheckoutIds(null)}
           onPaidLines={handlePaidLines}
         />

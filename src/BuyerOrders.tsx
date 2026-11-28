@@ -6,6 +6,7 @@ import { useBuyerOrders, type BuyerOrder } from './useBuyerOrders'
 import { countNewOrders, isOrderNew, orderAge, orderTotal, wasUpdatedAfterPlacing } from './buyerOrderUtils'
 import {
   BUYER_TABS,
+  SHOWN_BUYER_TABS,
   buyerHeadline,
   buyerReference,
   buyerStatusOf,
@@ -474,7 +475,7 @@ function OrdersBody({
       {/* The phone's own five chips, in its own order — All, Waiting, Paid, Delivered, Cancelled —
           each wearing the number of orders that sit on it. */}
       <div className="rt-filters" style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-        {BUYER_TABS.map(chip => {
+        {SHOWN_BUYER_TABS.map(chip => {
           const on = tab === chip.key
           return (
             <button

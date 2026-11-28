@@ -24,7 +24,7 @@ import {
 import { useNow } from './useNow'
 // The shelves are the phone's own (`lib/utils/order_tab.dart`), so the two apps cannot disagree
 // about what "New" means — or about where an order the phone accepted is supposed to appear.
-import { ORDER_TABS, ORDER_TAB_EMPTY, orderBadge, orderTab, tabCounts, type OrderTabKey } from './orderTabs'
+import { ORDER_TAB_EMPTY, SHOWN_ORDER_TABS, orderBadge, orderTab, tabCounts, type OrderTabKey } from './orderTabs'
 
 const green = '#adff2f'
 
@@ -44,6 +44,23 @@ function ticket(order: SellerOrder): { text: string; color: string; bg: string }
   if (text === 'ACCEPTED' || text === 'ON THE WAY') return { text, color: '#ffb020', bg: '#241d0a' }
   if (text === 'CANCELLED' || text === 'OUT OF STOCK') return { text, color: '#ff4444', bg: '#2a1a1a' }
   return { text, color: '#888', bg: '#222' }
+}
+
+// A cash order wears cyan, so a shop can see at a glance which orders it hands
+// over and collects for. The phone draws the same pill in `MarketColors.cod`.
+const COD_CYAN = '#22d3ee'
+
+/**
+ * Cash at the door — the phone's `SellerOrder.payOnDelivery`.
+ *
+ * `pay_on_delivery` is what the cash checkout writes to `paymentStatus` (see
+ * `orderPayment.ts`), and `paymentMethod` carries the buyer's own word; either
+ * one is enough, because older orders were written before the other existed.
+ */
+function isCodOrder(order: SellerOrder): boolean {
+  const status = String(order.paymentStatus ?? '').toLowerCase().replace(/[^a-z]+/g, '_')
+  const method = String(order.paymentMethod ?? '').toLowerCase()
+  return status === 'pay_on_delivery' || method.includes('cash') || method.includes('delivery')
 }
 
 /**
@@ -122,14 +139,21 @@ function OrderHistory() {
   const [reviewAskBusy, setReviewAskBusy] = useState('')
   const now = useNow()
 
-  const updateOrderStatus = async (orderId: string, status: string) => {
+  const updateOrderStatus = async (orderId: string, status: string, cancelReason?: string) => {
     if (!userId) return
     const order = orders.find(o => o.id === orderId)
     const wasFulfilled = order?.status === 'fulfilled'
     try {
       // `updatedAt` is what the buyer's own orders list reads: it turns "Placed 4h ago" into
       // "Updated 2h ago" and lights the ● NEW dot for a buyer who has looked before.
-      await updateDoc(doc(db, 'sellers', userId, 'orders', orderId), { status, read: true, updatedAt: serverTimestamp() })
+      // `cancelReason` rides along when the shop says why — the phone writes the same field,
+      // and the buyer's row reads it rather than guessing.
+      await updateDoc(doc(db, 'sellers', userId, 'orders', orderId), {
+        status,
+        read: true,
+        updatedAt: serverTimestamp(),
+        ...(cancelReason ? { cancelReason } : {}),
+      })
     } catch (err) {
       console.error('Failed to update order status:', err)
       return
@@ -311,7 +335,7 @@ function OrderHistory() {
             }}>
             👤 My orders
           </button>
-          {ORDER_TABS.map(f => (
+          {SHOWN_ORDER_TABS.map(f => (
             <button key={f.key} onClick={() => { setFilter(f.key); setSelectedId(null) }}
               style={{
                 padding: '8px 16px', borderRadius: '20px', whiteSpace: 'nowrap',
@@ -387,6 +411,15 @@ function OrderHistory() {
                           </div>
                         </div>
                         <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '12px' }}>
+                          {/* A cash order is stamped in cyan before anything else on the card,
+                              so the shop can pick out what it has to collect for. */}
+                          {isCodOrder(o) && (
+                            <div style={{ marginBottom: '6px' }}>
+                              <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: 'rgba(34,211,238,0.14)', border: '1px solid rgba(34,211,238,0.55)', color: COD_CYAN, fontSize: '10px', fontWeight: '800', letterSpacing: '0.2px' }}>
+                                💵 CASH ON DELIVERY
+                              </span>
+                            </div>
+                          )}
                           <p style={{ margin: '0 0 6px', color: green, fontSize: '13px', fontWeight: '700' }}>UGX {o.productPrice}</p>
                           <span style={{ background: st.bg, color: st.color, padding: '3px 10px', borderRadius: '20px', fontSize: '11px', fontWeight: '600' }}>
                             {st.text}
@@ -435,20 +468,34 @@ function OrderHistory() {
                         )}
                         <p style={{ margin: '0 0 16px', color: '#555', fontSize: '12px' }}>Placed {formatDate(o.createdAt)}</p>
 
-                        {/* Status Action Buttons */}
-                        {(o.status === 'pending' || !o.status || o.status === 'needs_details' || o.status === 'paid' || o.status === 'awaiting_payment') && (
-                          <div className="rt-order-actions" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-                            <button onClick={() => updateOrderStatus(o.id, 'fulfilled')}
-                              style={{ padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
-                              ✓ Confirm
+                        {/* The phone's card, word for word: on a new order, **Accept** and
+                            **Decline** — and a cash order gets a third, **Dispatch**, which is the
+                            door itself (the phone's Dispatch opens the delivery page; on the web
+                            that page is one write, `fulfilled`). Decline files the order under
+                            Cancelled with the reason the buyer is shown; Out of stock keeps its
+                            own shelf, because "the shelf was empty" is not a decision about the
+                            buyer. */}
+                        {(orderTab(o) === 'new' || orderTab(o) === 'paid') && (
+                          <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            {orderTab(o) === 'paid' || !['accepted', 'confirmed', 'awaiting_payment'].includes(String(o.status || '').toLowerCase()) ? (
+                              <button onClick={() => updateOrderStatus(o.id, 'accepted')}
+                                style={{ flex: '1 1 30%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
+                                ✓ Accept
+                              </button>
+                            ) : null}
+                            {isCodOrder(o) && (
+                              <button onClick={() => updateOrderStatus(o.id, 'fulfilled')}
+                                style={{ flex: '1 1 30%', padding: '10px', background: COD_CYAN, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>
+                                ⇢ Dispatch
+                              </button>
+                            )}
+                            <button onClick={() => updateOrderStatus(o.id, 'cancelled', 'Declined by the shop')}
+                              style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
+                              ✕ Decline
                             </button>
                             <button onClick={() => updateOrderStatus(o.id, 'out_of_stock')}
-                              style={{ padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
-                              Out of Stock
-                            </button>
-                            <button onClick={() => updateOrderStatus(o.id, 'needs_details')}
-                              style={{ padding: '10px', background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
-                              Need Details
+                              style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
+                              Out of stock
                             </button>
                           </div>
                         )}

@@ -39,6 +39,16 @@ export const BUYER_TABS: readonly BuyerTab[] = [
   { key: 'cancelled', label: 'Cancelled' },
 ] as const
 
+/**
+ * The chips the page actually draws: **All, Waiting, Delivered, Cancelled**.
+ *
+ * `paid` is deliberately absent, not deleted. pawaPay has no live keys yet, so nothing on the rail
+ * can settle and a Paid chip would be a permanent zero; cash on delivery is this MVP's only
+ * payment. `BUYER_TABS`, the `paid` key, `buyerTabOf` and the checks in `_my_orders_check.cjs` all
+ * stay exactly as they are — putting the chip back is adding it to this list.
+ */
+export const SHOWN_BUYER_TABS: readonly BuyerTab[] = BUYER_TABS.filter(tab => tab.key !== 'paid')
+
 /** The words that mean somebody called it off — the buyer, the shop, or the shelf. */
 const CALLED_OFF_WORDS = new Set([
   'cancelled',
