@@ -52,6 +52,11 @@ export interface SellerOrder {
    */
   updatedAt?: { toDate?: () => Date } | null
   /**
+   * Stamped by the phone's Dispatch write, beside `status: 'dispatched'`. Read only to know an
+   * order has left the shop when the status word is not one this page recognises.
+   */
+  dispatchedAt?: { toDate?: () => Date } | null
+  /**
    * ↩️ The return: the buyer's request, and the seller's answer to it. The seller writes only
    * `returnState`, `returnNote` and `returnDecidedAt` (`firestore.rules`) — never `updatedAt`,
    * so answering a return cannot move the delivery date it is counted from.

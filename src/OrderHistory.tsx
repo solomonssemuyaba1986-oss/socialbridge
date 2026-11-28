@@ -22,6 +22,9 @@ import {
   type SellerReturnState,
 } from './returnPolicy'
 import { useNow } from './useNow'
+// The shelves are the phone's own (`lib/utils/order_tab.dart`), so the two apps cannot disagree
+// about what "New" means — or about where an order the phone accepted is supposed to appear.
+import { ORDER_TABS, ORDER_TAB_EMPTY, orderBadge, orderTab, tabCounts, type OrderTabKey } from './orderTabs'
 
 const green = '#adff2f'
 
@@ -30,18 +33,27 @@ function formatDate(createdAt: SellerOrder['createdAt']): string {
   return 'Just now'
 }
 
-function statusLabel(order: SellerOrder): { text: string; color: string; bg: string } {
-  const status = order.status
-  if (status === 'fulfilled') return { text: '✓ Confirmed', color: green, bg: '#1a2a1a' }
-  if (status === 'out_of_stock') return { text: 'Out of Stock', color: '#ff4444', bg: '#2a1a1a' }
-  if (status === 'needs_details') return { text: 'Need Details', color: '#888', bg: '#222' }
-  // The money gets a badge of its own: a buyer who has really paid is not "Pending", and one whose
-  // payment is still on its way should not look identical to one who has not tried.
+/**
+ * The chip an order wears — the phone's `SellerOrder.badge` (`src/orderTabs.ts`), so one order
+ * reads the same on the phone and here: NEW · ACCEPTED · PAID · ON THE WAY · DELIVERED ·
+ * CANCELLED · OUT OF STOCK. The colours stay this page's own; the words do not.
+ */
+function ticket(order: SellerOrder): { text: string; color: string; bg: string } {
+  const text = orderBadge(order)
+  if (text === 'PAID' || text === 'DELIVERED') return { text, color: green, bg: '#1a2a1a' }
+  if (text === 'ACCEPTED' || text === 'ON THE WAY') return { text, color: '#ffb020', bg: '#241d0a' }
+  if (text === 'CANCELLED' || text === 'OUT OF STOCK') return { text, color: '#ff4444', bg: '#2a1a1a' }
+  return { text, color: '#888', bg: '#222' }
+}
+
+/**
+ * What the money says, when the chip above does not already say it: a payment on its way, one that
+ * failed, or cash at the door. A paid order's own line is `paymentSummary`, further down.
+ */
+function moneyWords(order: SellerOrder): string {
   const badge = paymentBadge(order)
-  if (badge?.tone === 'paid') return { text: badge.text, color: green, bg: '#1a2a1a' }
-  if (badge?.tone === 'waiting') return { text: badge.text, color: '#ffb020', bg: '#241d0a' }
-  if (badge?.tone === 'failed') return { text: badge.text, color: '#ff4444', bg: '#2a1a1a' }
-  return { text: 'Pending', color: '#888', bg: '#222' }
+  if (!badge || badge.tone === 'paid') return ''
+  return badge.text
 }
 
 function platformMeta(platform?: string) {
@@ -97,7 +109,8 @@ function returnActions(state: string | undefined): { state: SellerReturnState; l
 function OrderHistory() {
   const navigate = useNavigate()
   const { orders, loading, userId } = useSellerOrders()
-  const [filter, setFilter] = useState<'all' | 'pending' | 'fulfilled' | 'out_of_stock'>('pending')
+  /** The phone's five shelves, New first because that is the work (`OrderTab.fresh`). */
+  const [filter, setFilter] = useState<OrderTabKey>('new')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SellerOrder | null>(null)
   /** What the seller has typed under each return, keyed by order id — one box per return. */
@@ -243,19 +256,16 @@ function OrderHistory() {
     }
   }
 
-  const filtered = orders.filter(o => {
-    if (filter === 'pending') return o.status === 'pending' || !o.status || o.status === 'paid' || o.status === 'awaiting_payment'
-    if (filter === 'fulfilled') return o.status === 'fulfilled'
-    if (filter === 'out_of_stock') return o.status === 'out_of_stock'
-    return true
-  })
+  // One walk for the chips and the list they sit above: `tabCounts` files every order exactly
+  // once, and `orderTab` is the same arithmetic the phone's card uses — so the number on "New" can
+  // never disagree with the orders underneath it, and an order the phone accepted (or sent out)
+  // is waiting here rather than missing.
+  const counts = tabCounts(orders)
+  const filtered = orders.filter(o => orderTab(o) === filter)
 
   const selected = filtered.find(o => o.id === selectedId) ?? null
-  const pendingCount = orders.filter(o => o.status === 'pending' || !o.status || o.status === 'paid' || o.status === 'awaiting_payment').length
-  // A paid order still needs the seller's Confirm, so it stays in this list — but the money it
-  // carries is counted out loud, because that is the number this page is opened for.
+  // A paid order is counted out loud, because that is the number this page is opened for.
   const paidAlreadyCount = paidCount(orders)
-  const outOfStockCount = orders.filter(o => o.status === 'out_of_stock').length
 
   if (loading) {
     return (
@@ -277,8 +287,8 @@ function OrderHistory() {
             <h1 style={{ margin: 0, fontSize: '20px', fontWeight: '800' }}>Orders</h1>
             <p style={{ margin: '4px 0 0', color: '#888', fontSize: '13px' }}>
               {paidAlreadyCount > 0
-                ? `${pendingCount} pending — ${paidAlreadyCount} already paid.`
-                : `${pendingCount} pending — manage, confirm, and update every order.`}
+                ? `${counts.new} new — ${paidAlreadyCount} paid.`
+                : `${counts.new} new — every order, whichever way it came.`}
             </p>
           </div>
           <button onClick={() => navigate('/dashboard')}
@@ -287,13 +297,21 @@ function OrderHistory() {
           </button>
         </div>
 
+        {/* The phone's chip row, word for word (`OrderTab.values`): My orders · New · Paid ·
+            Delivered · Cancelled · Out of stock. Nothing at zero — a nought beside a word is noise
+            a shop learns to ignore. */}
         <div className="rt-filters" style={{ display: 'flex', gap: '8px', padding: '0 0 16px', overflowX: 'auto' }}>
-          {([
-            { key: 'all' as const, label: 'All' },
-            { key: 'pending' as const, label: 'Pending' },
-            { key: 'fulfilled' as const, label: 'Confirmed' },
-            { key: 'out_of_stock' as const, label: 'Out of Stock' },
-          ]).map(f => (
+          {/* The other half of the same person: the orders this shop placed as a buyer. The page
+              already exists at /my-orders; the phone keeps it on this row, and so does this one. */}
+          <button onClick={() => navigate('/my-orders')}
+            style={{
+              padding: '8px 16px', borderRadius: '20px', whiteSpace: 'nowrap',
+              border: '1px solid #333', background: 'transparent', color: '#aaa',
+              fontWeight: '500', cursor: 'pointer', fontSize: '13px',
+            }}>
+            👤 My orders
+          </button>
+          {ORDER_TABS.map(f => (
             <button key={f.key} onClick={() => { setFilter(f.key); setSelectedId(null) }}
               style={{
                 padding: '8px 16px', borderRadius: '20px', whiteSpace: 'nowrap',
@@ -303,14 +321,9 @@ function OrderHistory() {
                 fontWeight: filter === f.key ? '700' : '500', cursor: 'pointer', fontSize: '13px',
               }}>
               {f.label}
-              {f.key === 'pending' && pendingCount > 0 && (
+              {counts[f.key] > 0 && (
                 <span style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 20, height: 20, padding: '0 6px', borderRadius: 999, background: filter === f.key ? '#000' : '#333', color: filter === f.key ? green : '#fff', fontSize: 11, fontWeight: 700 }}>
-                  {pendingCount}
-                </span>
-              )}
-              {f.key === 'out_of_stock' && outOfStockCount > 0 && (
-                <span style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 20, height: 20, padding: '0 6px', borderRadius: 999, background: filter === f.key ? '#000' : '#333', color: filter === f.key ? green : '#fff', fontSize: 11, fontWeight: 700 }}>
-                  {outOfStockCount}
+                  {counts[f.key]}
                 </span>
               )}
             </button>
@@ -320,18 +333,22 @@ function OrderHistory() {
         <div className="rt-container" style={{ maxWidth: '720px', margin: 0, padding: 0 }}>
           {filtered.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '80px 20px', background: '#1a1a1a', borderRadius: '12px', border: '1px dashed #333' }}>
-              <p style={{ color: '#555', fontSize: '15px' }}>No orders in this filter yet.</p>
+              {/* Each shelf is a different promise, so each gets the phone's own sentence: "no
+                  orders" on the Cancelled tab would be a small lie. */}
+              <p style={{ color: '#666', fontSize: '15px', lineHeight: 1.6, margin: 0 }}>{ORDER_TAB_EMPTY[filter]}</p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {filtered.map(o => {
-                const st = statusLabel(o)
+                const st = ticket(o)
                 const isSelected = selectedId === o.id
                 const pm = platformMeta(o.sourcePlatform)
                 const lines = orderLinesOf(o)
                 const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0) || Number(o.quantity) || 1
                 // What the money says about this order — empty unless it is actually in.
                 const payLine = paymentSummary(o)
+                // …and what it says when it is not: on its way, failed, or cash at the door.
+                const money = moneyWords(o)
                 // ↩️ A return is a clock the seller is on, not a detail — so it gets its own line.
                 const sellerNow = returnStateWords(o.returnState, 'seller')
                 const reasonNow = returnReason(o.returnReason)
@@ -374,6 +391,9 @@ function OrderHistory() {
                           <span style={{ background: st.bg, color: st.color, padding: '3px 10px', borderRadius: '20px', fontSize: '11px', fontWeight: '600' }}>
                             {st.text}
                           </span>
+                          {money && (
+                            <div style={{ marginTop: '6px', color: '#ffb020', fontSize: '11px', fontWeight: '700' }}>{money}</div>
+                          )}
                           {sellerNow && (
                             <div style={{ marginTop: '6px', color: returnClock?.late ? '#ff4444' : '#ffb020', fontSize: '11px', fontWeight: '700' }}>
                               {sellerNow.icon} {sellerNow.text}{returnClock?.late ? ' · late' : ''}
