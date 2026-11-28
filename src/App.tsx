@@ -31,6 +31,7 @@ import TermsPage from './TermsPage.tsx'
 import NearbyPage from './NearbyPage.tsx'
 import BuyerHome from './BuyerHome.tsx'
 import BuyerOrders from './BuyerOrders.tsx'
+import BuyerOrderDetail from './BuyerOrderDetail.tsx'
 import ProfilePage from './ProfilePage.tsx'
 import ShoppertainmentPage from './ShoppertainmentPage.tsx'
 import ComingSoon from './ComingSoon.tsx'
@@ -161,6 +162,12 @@ function App() {
           phone has always shown them this list. Only a visitor (no session at all) has nothing
           to show, and they are sent to the market as before. */}
       <Route path="/my-orders" element={signedIn ? <BuyerOrders /> : <Navigate to="/" />} />
+      {/* 🧾 One order, read-only — the phone's order detail page, at its own address so a refresh,
+          a bookmark or a shared link opens that order instead of an empty screen. */}
+      <Route
+        path="/my-orders/:sellerId/:orderId"
+        element={signedIn ? <BuyerOrderDetail /> : <Navigate to="/" />}
+      />
       {/* The buyer's own page — who they are to us, what is kept and where it lives. Open to guests
           too (they see what this phone holds), and the one place a buyer can sign out. */}
       <Route path="/profile" element={<ProfilePage />} />

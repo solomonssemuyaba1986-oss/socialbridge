@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db, auth } from './firebase'
 import { useBuyerOrders, type BuyerOrder } from './useBuyerOrders'
+import { countNewOrders, isOrderNew, orderAge, orderTotal, wasUpdatedAfterPlacing } from './buyerOrderUtils'
 import {
-  buyerStatusLabel,
-  countNewOrders,
-  isOrderNew,
-  matchesBuyerFilter,
-  orderAge,
-  orderTotal,
-  wasUpdatedAfterPlacing,
-  type BuyerOrderFilter,
-  type OrderTone,
-} from './buyerOrderUtils'
+  BUYER_TABS,
+  buyerHeadline,
+  buyerReference,
+  buyerStatusOf,
+  buyerTabCounts,
+  buyerTabEmpty,
+  buyerTabOf,
+  isDeliveredBuyerOrder,
+  type BuyerTabCounts,
+  type BuyerTabKey,
+  type BuyerTone,
+} from './buyerTabs'
 import { green, toMillis } from './productCardUtils'
 import { useBag } from './useBag'
 import { variantLabel } from './productSheetUtils'
@@ -34,26 +37,27 @@ import ReturnSheet from './ReturnSheet'
 import GuestOrderActions from './GuestOrderActions'
 import { guestLabel, isGuestNow } from './guest'
 
-/** In plain words — `pending`, `paid` and `awaiting_payment` mean nothing to a buyer. */
-const FILTERS: { key: BuyerOrderFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'active', label: 'Still coming' },
-  { key: 'delivered', label: 'Delivered' },
-]
-
-const TONES: Record<OrderTone, { bg: string; fg: string; border: string }> = {
-  green: { bg: '#12210d', fg: green, border: '#2f4a1a' },
-  amber: { bg: '#241f0c', fg: '#ffcc33', border: '#4a3d12' },
-  red: { bg: '#241010', fg: '#ff6b6b', border: '#4a1d1d' },
-  grey: { bg: '#1a1a1a', fg: '#888', border: '#333' },
+/**
+ * The pill's colours, by what the buyer is owed rather than by the status word — the phone's
+ * `OrderTone` as four tones, so the same status never wears two colours across the two apps.
+ */
+const TONES: Record<BuyerTone, { bg: string; fg: string; border: string }> = {
+  /** The shop has said nothing yet. */
+  pending: { bg: '#1a1a1a', fg: '#999', border: '#333' },
+  /** Confirmed, packed or on the way. */
+  moving: { bg: '#0d1a26', fg: '#3399ff', border: '#1d3a4a' },
+  /** Handed over. */
+  done: { bg: '#12210d', fg: green, border: '#2f4a1a' },
+  /** Called off — by the buyer, the shop, or the shelf. */
+  dead: { bg: '#241010', fg: '#ff6b6b', border: '#4a1d1d' },
 }
 
 /** ↩️ A return speaks in its own tones (`returnStateWords`) — waiting, good, bad or done. */
 const RETURN_TONES: Record<'waiting' | 'good' | 'bad' | 'done', { bg: string; fg: string; border: string }> = {
-  waiting: TONES.amber,
-  good: TONES.green,
-  bad: TONES.red,
-  done: TONES.grey,
+  waiting: { bg: '#241f0c', fg: '#ffcc33', border: '#4a3d12' },
+  good: { bg: '#12210d', fg: green, border: '#2f4a1a' },
+  bad: { bg: '#241010', fg: '#ff6b6b', border: '#4a1d1d' },
+  done: { bg: '#1a1a1a', fg: '#888', border: '#333' },
 }
 
 export interface ShopInfo {
@@ -105,7 +109,8 @@ function BuyerOrders() {
   const { orders, loading, error, hasMore, loadMore, reload } = useBuyerOrders()
   const { addToBag, isInBag } = useBag()
   const { isLiked, toggleLike } = useProductLikes()
-  const [filter, setFilter] = useState<BuyerOrderFilter>('all')
+  /** Which of the phone's five shelves is showing. `all` first: a buyer wants their whole list. */
+  const [tab, setTab] = useState<BuyerTabKey>('all')
   const [shops, setShops] = useState<Map<string, ShopInfo>>(new Map())
   /**
    * When this person last opened their orders. Read **first**, then moved forward — so the
@@ -190,8 +195,9 @@ function BuyerOrders() {
     return () => { cancelled = true }
   }, [orders, shops])
 
-  const visible = useMemo(() => orders.filter(o => matchesBuyerFilter(o.status, filter)), [orders, filter])
-  const stillComing = orders.filter(o => matchesBuyerFilter(o.status, 'active')).length
+  /** One walk for the chips, so a count can never disagree with the list beneath it. */
+  const counts = useMemo(() => buyerTabCounts(orders), [orders])
+  const visible = useMemo(() => orders.filter(o => buyerTabOf(o) === tab), [orders, tab])
   /** Orders that changed (or arrived) since this person last opened the page. */
   const updatedCount = countNewOrders(orders.map(orderChangedTimes), seenAt)
 
@@ -200,7 +206,7 @@ function BuyerOrders() {
    * rows at once would be a nag and would fire the same event five times.
    */
   const promptedOrderId = useMemo(
-    () => orders.find(o => o.status === 'fulfilled' && o.productId && o.orderId)?.id || '',
+    () => orders.find(o => buyerTabOf(o) === 'delivered' && o.productId && o.orderId)?.id || '',
     [orders],
   )
 
@@ -303,7 +309,7 @@ function BuyerOrders() {
             ? 'Loading your orders…'
             : orders.length === 0
               ? 'Everything you order will show up here.'
-              : `${orders.length} order${orders.length === 1 ? '' : 's'}${stillComing > 0 ? ` · ${stillComing} still coming` : ''}${updatedCount > 0 ? ` · ${updatedCount} updated` : ''}`}
+              : `${orders.length} order${orders.length === 1 ? '' : 's'}${counts.waiting > 0 ? ` · ${counts.waiting} waiting` : ''}${updatedCount > 0 ? ` · ${updatedCount} updated` : ''}`}
         </p>
 
         {isGuestNow() && (
@@ -333,15 +339,17 @@ function BuyerOrders() {
         ) : (
           <OrdersBody
             orders={visible}
-            filter={filter}
-            hasMore={hasMore && filter === 'all'}
+            tab={tab}
+            counts={counts}
+            emptyWord={BUYER_TABS.find(t => t.key === tab)?.label || 'All'}
+            hasMore={hasMore && tab === 'all'}
             shops={shops}
             promptedOrderId={promptedOrderId}
             askRatingId={ratingNudge?.id || ''}
             seenAt={seenAt}
             isLiked={isLiked}
             isInBag={isInBag}
-            onFilter={setFilter}
+            onFilter={setTab}
             onOpenShop={openShop}
             onBuyAgain={buyAgain}
             onToggleLove={toggleLove}
@@ -400,7 +408,12 @@ function BuyerOrders() {
 
 interface OrdersBodyProps {
   orders: BuyerOrder[]
-  filter: BuyerOrderFilter
+  /** Which of the phone's five shelves is showing. */
+  tab: BuyerTabKey
+  /** How many orders sit on each chip. */
+  counts: BuyerTabCounts
+  /** The word on the showing chip — for the empty-shelf sentence. */
+  emptyWord: string
   hasMore: boolean
   shops: Map<string, ShopInfo>
   promptedOrderId: string
@@ -410,7 +423,7 @@ interface OrdersBodyProps {
   seenAt: number
   isLiked: (productId: string) => boolean
   isInBag: (productId: string) => boolean
-  onFilter: (filter: BuyerOrderFilter) => void
+  onFilter: (tab: BuyerTabKey) => void
   onOpenShop: (order: BuyerOrder) => void
   onBuyAgain: (order: BuyerOrder) => void
   onToggleLove: (order: BuyerOrder) => void
@@ -431,7 +444,9 @@ interface OrdersBodyProps {
 /** The chips + the list. Split out so the page above stays readable. */
 function OrdersBody({
   orders,
-  filter,
+  tab,
+  counts,
+  emptyWord,
   hasMore,
   shops,
   promptedOrderId,
@@ -456,31 +471,43 @@ function OrdersBody({
 
   return (
     <>
+      {/* The phone's own five chips, in its own order — All, Waiting, Paid, Delivered, Cancelled —
+          each wearing the number of orders that sit on it. */}
       <div className="rt-filters" style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-        {FILTERS.map(f => (
-          <button
-            key={f.key}
-            onClick={() => onFilter(f.key)}
-            style={{
-              padding: '8px 14px',
-              borderRadius: 999,
-              border: `1px solid ${filter === f.key ? green : '#333'}`,
-              background: filter === f.key ? '#1a2a1a' : '#1a1a1a',
-              color: filter === f.key ? green : '#ccc',
-              fontWeight: 700,
-              fontSize: 13,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            {f.label}
-          </button>
-        ))}
+        {BUYER_TABS.map(chip => {
+          const on = tab === chip.key
+          return (
+            <button
+              key={chip.key}
+              onClick={() => onFilter(chip.key)}
+              aria-pressed={on}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 999,
+                border: `1px solid ${on ? green : '#333'}`,
+                background: on ? '#1a2a1a' : '#1a1a1a',
+                color: on ? green : '#ccc',
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+            >
+              {chip.label}
+              {/* A nought beside a word is noise the eye learns to skip — the phone's rule. */}
+              {counts[chip.key] > 0 && (
+                <span style={{ marginLeft: 6, fontWeight: 800, opacity: on ? 1 : 0.75 }}>
+                  {counts[chip.key]}
+                </span>
+              )}
+            </button>
+          )
+        })}
       </div>
 
       {orders.length === 0 ? (
-        <p style={{ color: '#666', fontSize: 14 }}>Nothing in this list yet.</p>
+        <p style={{ color: '#666', fontSize: 14 }}>{buyerTabEmpty(emptyWord)}</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {orders.map(order => {
@@ -581,14 +608,15 @@ function OrderRow({
   reviewBusy,
   reviewed,
 }: OrderRowProps) {
-  const status = buyerStatusLabel(order.status)
+  const reference = buyerReference(order.orderId, order.id)
+  const status = buyerStatusOf(order)
   const tone = TONES[status.tone]
   const age = orderAge(changedMs || null)
   const updated = wasUpdatedAfterPlacing({ createdAt: placedMs, updatedAt: changedMs })
   const lines = orderLinesOf(order)
   const quantity = lines.reduce((sum, line) => sum + line.quantity, 0) || (Number(order.quantity) || 1)
   const total = lines.length > 0 ? orderLinesTotal(lines) : orderTotal(order.productPrice, order.quantity)
-  const delivered = order.status === 'fulfilled'
+  const delivered = isDeliveredBuyerOrder(order)
   /** ↩️ The return on this order, if any: its words, its tone, and whether it is still running. */
   const returnWords = returnStateWords(order.returnState, 'buyer')
   const returnTone = RETURN_TONES[returnWords?.tone || 'waiting']
@@ -604,9 +632,13 @@ function OrderRow({
         )}
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {order.productName || 'Product'}
-          </p>
+          {/* The name opens the order, as tapping a row does on the phone. */}
+          <Link
+            to={`/my-orders/${order.sellerId}/${order.id}`}
+            style={{ display: 'block', fontWeight: 700, fontSize: 14, color: '#fff', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {buyerHeadline(order.productName, reference)}
+          </Link>
           <p style={{ margin: '3px 0 0', color: green, fontWeight: 800, fontSize: 13 }}>
             {lines.length > 1 ? `${lines.length} items` : `UGX ${order.productPrice || '—'}${quantity > 1 ? ` × ${quantity}` : ''}`}
             {lines.length === 1 && lineVariantWords(lines[0]) && <span style={{ color: '#ddd' }}> · {lineVariantWords(lines[0])}</span>}
@@ -635,9 +667,9 @@ function OrderRow({
 
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: tone.bg, color: tone.fg, border: `1px solid ${tone.border}`, borderRadius: 999, padding: '3px 9px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>
-            {status.icon} {status.text}
+            {status.text}
           </span>
-          {order.orderId && <p style={{ margin: '6px 0 0', color: '#555', fontSize: 11 }}>{order.orderId}</p>}
+          {reference && <p style={{ margin: '6px 0 0', color: '#555', fontSize: 11 }}>{reference}</p>}
           {age && <p style={{ margin: '2px 0 0', color: '#555', fontSize: 11 }}>{updated ? `Updated ${age}` : `Placed ${age}`}</p>}
           {isNew && (
             <p style={{ margin: '4px 0 0', color: '#ff4458', fontSize: 10, fontWeight: 800, letterSpacing: '0.4px' }}>● NEW</p>
@@ -735,6 +767,13 @@ function OrderRow({
             {inBag ? '🛒 In your bag' : '🛒 Buy again'}
           </button>
         )}
+        {/* Everything the row could not hold — the quantity, the colour, the reference to quote. */}
+        <Link
+          to={`/my-orders/${order.sellerId}/${order.id}`}
+          style={{ flex: 1, padding: '9px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: 9, fontWeight: 700, fontSize: 12, textAlign: 'center', textDecoration: 'none' }}
+        >
+          Details
+        </Link>
         {order.productId && delivered && !askLove && (
           <LikePill liked={liked} count={0} onToggle={onToggleLove} />
         )}
