@@ -4,6 +4,7 @@ import { getConversationId } from './useConversation'
 import { orderBubbleText, variantLabel } from './productSheetUtils'
 import type { OrderLine } from './orderLines'
 import { referralFields } from './referral'
+import { declineMessageFor } from './declineReasons'
 
 export type CheckoutState = 'paying' | 'published' | 'abandoned'
 
@@ -272,6 +273,70 @@ export async function postReviewRequestMessage(opts: {
     // The ask is a courtesy: if the thread cannot take it, the seller is told so plainly and the
     // order itself is left exactly as it was.
     console.warn('Failed to post the rating request:', err)
+    return false
+  }
+}
+
+/**
+ * The refusal, said where the buyer is already looking.
+ *
+ * A shop that cannot fill an order used to go quiet: the status changed, the buyer's row said
+ * "Declined", and the *why* lived in a field nobody had opened the thread to read. This posts the
+ * same reason into the buyer↔seller thread — with the product, so the bubble is about the thing they
+ * ordered — which is also the thread's Inbox preview. The order itself is unchanged by this call:
+ * the caller writes `status`/`cancelReason` first, and a thread that cannot take the message must
+ * never be the reason an order stays open.
+ */
+export async function postOrderDeclinedMessage(opts: {
+  sellerId: string
+  buyerId: string
+  sellerName?: string
+  buyerName?: string
+  /** The reference a human reads ("RT-AB12CD"). */
+  orderId: string
+  /** The order **document id** — what the buyer's row and rating look the order up by. */
+  orderDocId?: string
+  productId?: string
+  productName?: string
+  productPrice?: string
+  productImage?: string
+  quantity?: number | string
+  /** The chip the shop chose and the sentence it added (`declineReasons.cancelReasonFor`). */
+  reason: string
+  /** The wire word for the bubble: `declined` or `out_of_stock`. */
+  status?: string
+}): Promise<boolean> {
+  try {
+    if (!opts.buyerId || opts.buyerId === opts.sellerId) return false
+    const text = declineMessageFor({
+      orderId: opts.orderId,
+      productName: opts.productName,
+      quantity: opts.quantity,
+      reason: opts.reason,
+    })
+    const conversationId = await bumpConversationHeader({ ...opts, senderId: opts.sellerId, lastMessage: text })
+
+    await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
+      senderId: opts.sellerId,
+      type: 'order',
+      text,
+      orderId: opts.orderId,
+      ...(opts.orderDocId ? { orderDocId: opts.orderDocId } : {}),
+      // Says what the bubble *is* — the same field the delivered bubble uses. Not `fulfilled`, so
+      // no rating stars appear: there is nothing to rate.
+      orderStatus: opts.status || 'declined',
+      ...(opts.productId ? { productId: opts.productId } : {}),
+      ...(opts.productName ? { productName: opts.productName } : {}),
+      ...(opts.productPrice ? { productPrice: opts.productPrice } : {}),
+      // The product's photo, so the bubble is about the thing they ordered and not a bare sentence.
+      ...(opts.productImage ? { productImage: opts.productImage } : {}),
+      ...(opts.quantity ? { quantity: String(opts.quantity) } : {}),
+      status: 'sent',
+      createdAt: serverTimestamp(),
+    })
+    return true
+  } catch (err) {
+    console.warn('Failed to post the declined message:', err)
     return false
   }
 }

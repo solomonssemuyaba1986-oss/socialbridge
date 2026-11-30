@@ -80,9 +80,11 @@ check('cash on delivery is not paid, and a draft is not the shop\'s promise', ()
 })
 
 check('the status is a sentence, and who called it off changes the sentence', () => {
-  assert.strictEqual(buyerStatusOf({}).text, 'Waiting for the shop')
-  assert.strictEqual(buyerStatusOf({ status: 'pending' }).text, 'Waiting for the shop')
-  assert.strictEqual(buyerStatusOf({ status: 'new' }).text, 'New')
+  // **Order coming** is the buyer's word for a sent order nobody has answered yet — the promise
+  // they were given when they tapped Send order, and the line they answer with "I got it".
+  assert.strictEqual(buyerStatusOf({}).text, 'Order coming')
+  assert.strictEqual(buyerStatusOf({ status: 'pending' }).text, 'Order coming')
+  assert.strictEqual(buyerStatusOf({ status: 'new' }).text, 'Order coming')
   assert.strictEqual(buyerStatusOf({ status: 'accepted' }).text, 'Confirmed')
   assert.strictEqual(buyerStatusOf({ status: 'packed' }).text, 'Being packed')
   assert.strictEqual(buyerStatusOf({ status: 'dispatched' }).text, 'On the way')

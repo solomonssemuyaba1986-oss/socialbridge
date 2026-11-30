@@ -238,9 +238,14 @@ export function buyerStatusOf(order: BuyerOrderFields | null | undefined): Buyer
     case '':
     case 'pending':
     case 'placed':
-      return { text: 'Waiting for the shop', tone }
     case 'new':
-      return { text: 'New', tone }
+      // **Order coming** — the buyer's word for a sent order nobody has answered yet.
+      //
+      // "Waiting for the shop" asked them to picture the shop's queue; "Order coming" is the
+      // promise they were given when they tapped *Send order*, and it is the line they tap to say
+      // "I got it". `new` is folded in here on purpose: to the buyer, a shop that has not opened
+      // the order and one that has seen it but said nothing are the same fact.
+      return { text: 'Order coming', tone }
     case 'confirmed':
     case 'accepted':
       return { text: 'Confirmed', tone }

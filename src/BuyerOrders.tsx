@@ -24,6 +24,7 @@ import { variantLabel } from './productSheetUtils'
 import { lineVariantWords, orderLinesOf, orderLinesTotal } from './orderLines'
 import ReviewForm from './ReviewForm'
 import RatePrompt from './RatePrompt'
+import ReceivedButton from './ReceivedButton'
 import { getMyReview, markRatingAsked, wasRatingAsked } from './useProductReviews'
 import { canReview, shouldNudgeRating, type Review } from './reviewUtils'
 import { useProductLikes } from './useProductLikes'
@@ -128,8 +129,23 @@ function BuyerOrders() {
   const uid = auth.currentUser?.uid || ''
 
   /**
+   * 📦 **I got it** — written on the row itself, then two things follow.
+   *
+   * The list is reloaded so the row stops asking (the tick is write-once), and the **optional**
+   * comment form opens on the very order it was about: a buyer who has the thing in their hands is
+   * exactly the person whose words are worth reading. They may close it without a word — the rating
+   * itself is one tap and the comment is theirs to skip.
+   */
+  const handleReceived = (order: BuyerOrder, receivedAt: number) => {
+    void reload()
+    if (!order.productId || !order.sellerId) return
+    void openReview({ ...order, receivedAt })
+  }
+
+  /**
    * Opening the form: the order's own status decides whether they may write at all (delivered
-   * only), and one read finds a comment they already made so it opens ready to edit.
+   * only, or the buyer's own **I got it**), and one read finds a comment they already made so it
+   * opens ready to edit.
    */
   const openReview = async (order: BuyerOrder) => {
     if (!order.productId || !order.sellerId || reviewBusy) return
@@ -138,6 +154,7 @@ function BuyerOrders() {
       const existing = await getMyReview(order.sellerId, order.productId)
       const gate = canReview({
         orderStatus: order.status,
+        receivedAt: Number(order.receivedAt || 0),
         alreadyReviewed: Boolean(existing),
         isSeller: order.sellerId === uid,
       })
@@ -358,6 +375,7 @@ function BuyerOrders() {
             onLoadMore={loadMore}
             onReview={(order) => void openReview(order)}
             onReturn={setReturnTarget}
+            onReceived={handleReceived}
             onRated={(order) => {
               // The row knows what it just did, without another read: the fallback card goes, the
               // row's own button turns into "✓ Your comment".
@@ -436,6 +454,8 @@ interface OrdersBodyProps {
   onReturn: (order: BuyerOrder) => void
   /** Told when a rating was left from a row, so the row can say so without another read. */
   onRated: (order: BuyerOrder) => void
+  /** The buyer said **I got it** on a row — the tick is written, the optional rating opens. */
+  onReceived: (order: BuyerOrder, receivedAt: number) => void
   /** The order whose comment form is being prepared, if any. */
   reviewBusyId: string
   /** Orders commented on in this session — so the row can say so without another read. */
@@ -464,6 +484,7 @@ function OrdersBody({
   onReview,
   onReturn,
   onRated,
+  onReceived,
   reviewBusyId,
   reviewedIds,
 }: OrdersBodyProps) {
@@ -534,6 +555,7 @@ function OrdersBody({
                 onChat={onChat}
                 onReview={() => onReview(order)}
                 onRated={() => onRated(order)}
+                onReceived={receivedAt => onReceived(order, receivedAt)}
                 onReturn={() => onReturn(order)}
                 reviewBusy={reviewBusyId === order.id}
                 reviewed={reviewedIds.includes(order.id)}
@@ -581,6 +603,8 @@ interface OrderRowProps {
   onReturn: () => void
   /** Told when a rating was left from this row, so the card goes and the row knows. */
   onRated: () => void
+  /** **I got it** was written for this order — the row stops asking and the rating opens. */
+  onReceived: (receivedAt: number) => void
   /** A read is in flight for this row (finding a comment they may have already written). */
   reviewBusy?: boolean
   /** They just commented on this order in this session. */
@@ -606,6 +630,7 @@ function OrderRow({
   onReview,
   onReturn,
   onRated,
+  onReceived,
   reviewBusy,
   reviewed,
 }: OrderRowProps) {
@@ -692,6 +717,16 @@ function OrderRow({
           handoverVerifiedAt: order.handoverVerifiedAt,
           receivedAt: order.receivedAt,
         }}
+      />
+
+      {/* 📦 **I got it** — the buyer's own answer to "Order coming". One tap, written on their own
+          order (`receivedAt` + `receivedBy`), and it is what the optional rating stands on. Shown
+          for a member and a guest alike: the rules accept either, and the label is the same word. */}
+      <ReceivedButton
+        sellerId={order.sellerId}
+        orderId={order.id}
+        order={order}
+        onMarked={onReceived}
       />
 
       {/* ⭐ The three-day fallback: a delivery that is a few days old and still unrated. One tap and

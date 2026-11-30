@@ -24,6 +24,8 @@ export interface SellerOrder {
   createdAt: { toDate?: () => Date } | null
   read?: boolean
   productId?: string
+  /** The product's photo — carried onto the decline bubble so the buyer's thread shows the item. */
+  productImage?: string
   /** The colour/size the buyer chose in the details sheet, when they chose one. */
   color?: string
   size?: string

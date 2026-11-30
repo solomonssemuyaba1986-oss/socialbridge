@@ -27,6 +27,9 @@ import {
   payOnDeliveryOf,
   timeAgoWords,
 } from './buyerTabs'
+import ReceivedButton from './ReceivedButton'
+import { didReceive } from './receivedMark'
+import { green } from './productCardUtils'
 
 /** The order document as this page reads it — the fields both clients write, and no more. */
 interface DetailOrder {
@@ -46,6 +49,8 @@ interface DetailOrder {
   checkoutState?: string
   createdAt?: unknown
   buyerUid?: string
+  /** The buyer's own **I got it** — written by `receivedMark.ts`, write-once. */
+  receivedAt?: unknown
 }
 
 function toMs(value: unknown): number {
@@ -73,6 +78,8 @@ export default function BuyerOrderDetail() {
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState('')
   const [copied, setCopied] = useState(false)
+  /** Bumped after **I got it** is written, so the page re-reads its own order. */
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
     let live = true
@@ -110,7 +117,7 @@ export default function BuyerOrderDetail() {
     return () => {
       live = false
     }
-  }, [sellerId, orderId])
+  }, [sellerId, orderId, version])
 
   const reference = buyerReference(order?.orderId, orderId)
 
@@ -227,6 +234,23 @@ export default function BuyerOrderDetail() {
           <button type="button" onClick={() => void copyReference()} style={COPY_BTN}>
             {copied ? 'Copied' : 'Copy'}
           </button>
+        </div>
+
+        {/* 📦 The buyer's own answer to "Order coming": one tap, written on this order. It is also
+            what the optional rating stands on, so it lives right above the chat line. */}
+        <div style={{ ...CARD, marginTop: 12 }}>
+          <ReceivedButton
+            sellerId={sellerId}
+            orderId={orderId}
+            order={order}
+            flush={false}
+            onMarked={() => setVersion(previous => previous + 1)}
+          />
+          {didReceive(order) && (
+            <p style={{ margin: '6px 0 0', color: green, fontSize: 12, fontWeight: 700 }}>
+              ✓ Recorded — you said this one arrived.
+            </p>
+          )}
         </div>
 
         <p style={{ margin: '14px 0 0', color: '#8c8c8c', fontSize: 11.5, lineHeight: 1.55 }}>

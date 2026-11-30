@@ -254,6 +254,12 @@ export function averageLabel(summary: ReviewSummary): string {
 export interface EligibilityInput {
   /** The order's status: only a delivered order counts. */
   orderStatus?: string
+  /**
+   * The buyer's own **I got it** (`receivedAt`, in ms). The ratings rule already accepts it as proof
+   * of purchase, and the lean flow makes it the buyer's own word about their own order — so a
+   * buyer holding the thing may rate the seller even while the shop has marked nothing.
+   */
+  receivedAt?: number
   /** Has this buyer already had their say about this product? */
   alreadyReviewed: boolean
   /** Your own listing — nobody comments on their own product. */
@@ -265,10 +271,15 @@ export type Eligibility = { ok: true } | { ok: false; reason: string }
 /**
  * Delivery is the gate — not "ordered", not "paid". Before delivery there is nothing honest to
  * say about it, and an order the seller marked out of stock was never a delivery at all.
+ *
+ * The buyer's own **I got it** counts as delivery: it is the one word the rules already trust for a
+ * rating (`receivedAt > 0` in `sellers/{id}/ratings`), and on a cash order it is the buyer — not the
+ * shop — who knows when the thing arrived.
  */
 export function canReview(input: EligibilityInput): Eligibility {
   if (input.isSeller) return { ok: false, reason: 'This is your own product.' }
   if (input.alreadyReviewed) return { ok: false, reason: 'You already had your say on this one — thank you.' }
+  if (Number(input.receivedAt || 0) > 0) return { ok: true }
   if (input.orderStatus !== 'fulfilled') {
     return {
       ok: false,

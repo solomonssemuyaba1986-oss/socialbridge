@@ -1,7 +1,15 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSellerOrders, type SellerOrder } from './useSellerOrders.ts'
-import { postOrderDeliveredMessage, postReviewRequestMessage } from './createBuyerOrder'
+import { postOrderDeclinedMessage, postOrderDeliveredMessage, postReviewRequestMessage } from './createBuyerOrder'
+import {
+  DECLINE_REASONS,
+  MAX_DECLINE_NOTE,
+  cancelReasonFor,
+  declineNoteProblem,
+  statusForDecline,
+  type DeclineReason,
+} from './declineReasons'
 import { updateDoc, doc, deleteDoc, increment, serverTimestamp } from 'firebase/firestore'
 import { db } from './firebase'
 import { trackEvent } from './analytics'
@@ -137,9 +145,28 @@ function OrderHistory() {
   const [returnBusy, setReturnBusy] = useState(false)
   /** The order whose rating ask is being posted — so the button cannot be tapped twice. */
   const [reviewAskBusy, setReviewAskBusy] = useState('')
+  /**
+   * ✕ The decline sheet: which order, the chip the shop chose, and the sentence it added. A decline
+   * without a reason is a wall, so the reason is picked (and, for "Something else", typed) before
+   * the order can be filed away — see `declineReasons.ts` for the words and the cap.
+   */
+  const [declineTarget, setDeclineTarget] = useState<SellerOrder | null>(null)
+  const [declineReason, setDeclineReason] = useState<DeclineReason | ''>('')
+  const [declineNote, setDeclineNote] = useState('')
+  const [declineProblem, setDeclineProblem] = useState('')
+  const [declineBusy, setDeclineBusy] = useState(false)
   const now = useNow()
 
-  const updateOrderStatus = async (orderId: string, status: string, cancelReason?: string) => {
+  const updateOrderStatus = async (
+    orderId: string,
+    status: string,
+    cancelReason?: string,
+    /**
+     * Extra facts the same write carries — the delivery moment and, on a cash order, the money that
+     * changed hands at the door. Spread last so a caller can never be silently ignored.
+     */
+    extra?: Record<string, unknown>,
+  ) => {
     if (!userId) return
     const order = orders.find(o => o.id === orderId)
     const wasFulfilled = order?.status === 'fulfilled'
@@ -153,6 +180,7 @@ function OrderHistory() {
         read: true,
         updatedAt: serverTimestamp(),
         ...(cancelReason ? { cancelReason } : {}),
+        ...(extra || {}),
       })
     } catch (err) {
       console.error('Failed to update order status:', err)
@@ -202,6 +230,98 @@ function OrderHistory() {
         productPrice: order.productPrice,
         quantity: String(order.quantity ?? '1'),
       })
+    }
+  }
+
+  /**
+   * ⇢ **Dispatch** — the handover, and on a cash order the money.
+   *
+   * The phone's Dispatch opens the delivery page (code, cash, done); the web's is the same one
+   * write. It used to be a bare `fulfilled`, which left a delivered cash order with no record of
+   * *when* it arrived or *how much* was collected — `cashCollectedAmount` was parsed and never
+   * written. Now the same write carries the delivery moment, and for cash on delivery the collection
+   * too, so the record matches what happened at the door.
+   *
+   * `updateOrderStatus` still does the rest: the `salesCount` bump and the ✅ bubble that asks the
+   * buyer for a rating.
+   */
+  const dispatchOrder = (order: SellerOrder) => {
+    const cash = isCodOrder(order)
+    const at = Date.now()
+    const total = orderLinesTotal(orderLinesOf(order))
+    void updateOrderStatus(order.id, 'fulfilled', undefined, {
+      deliveredAt: at,
+      ...(cash ? { cashCollectedAt: at, cashCollectedAmount: total } : {}),
+    })
+  }
+
+  /**
+   * ✕ Opening the decline sheet, with a chip already chosen when the shop tapped "Out of stock".
+   * The order is **not** touched here: nothing is written until the reason is sent.
+   */
+  const openDecline = (order: SellerOrder, reason: DeclineReason | '' = '') => {
+    setDeclineTarget(order)
+    setDeclineReason(reason)
+    setDeclineNote('')
+    setDeclineProblem('')
+  }
+
+  /**
+   * ✕ The refusal itself: the chip and the shop's sentence onto the order (`cancelReason`, which the
+   * buyer's own list reads), then the same words into the buyer↔seller thread — with the product, so
+   * the bubble is about the thing they ordered.
+   *
+   * The order write happens first and on its own: if the thread cannot take the message the buyer
+   * still sees the reason on their order, and the shop is told plainly rather than left believing a
+   * message went out.
+   */
+  const submitDecline = async () => {
+    const order = declineTarget
+    if (!userId || !order || declineBusy) return
+    const problem = declineNoteProblem(declineReason, declineNote)
+    if (problem) {
+      setDeclineProblem(problem)
+      return
+    }
+    const reason = declineReason as DeclineReason
+    setDeclineBusy(true)
+    setDeclineProblem('')
+    const cancelReason = cancelReasonFor(reason, declineNote)
+    try {
+      await updateOrderStatus(order.id, statusForDecline(reason), cancelReason)
+      let posted = false
+      if (order.buyerUid) {
+        posted = await postOrderDeclinedMessage({
+          sellerId: userId,
+          buyerId: order.buyerUid,
+          buyerName: order.buyerName,
+          orderId: order.orderId || order.id,
+          orderDocId: order.id,
+          productId: order.productId,
+          productName: order.productName,
+          productPrice: order.productPrice,
+          productImage: order.productImage,
+          quantity: String(order.quantity ?? '1'),
+          reason: cancelReason,
+          status: statusForDecline(reason),
+        })
+      }
+      trackEvent('order_cancelled', {
+        orderId: order.orderId || order.id,
+        by: 'seller',
+        reason: cancelReasonFor(reason, declineNote).slice(0, 60),
+      })
+      setDeclineTarget(null)
+      setDeclineReason('')
+      setDeclineNote('')
+      if (!posted) {
+        alert('The order is cancelled and the reason is on it — but the buyer’s chat could not be reached. They will still see it in My orders.')
+      }
+    } catch (err) {
+      console.error('Could not decline the order:', err)
+      setDeclineProblem('That did not go through. Check your connection and try again.')
+    } finally {
+      setDeclineBusy(false)
     }
   }
 
@@ -471,11 +591,71 @@ function OrderHistory() {
                         {/* The phone's card, word for word: on a new order, **Accept** and
                             **Decline** — and a cash order gets a third, **Dispatch**, which is the
                             door itself (the phone's Dispatch opens the delivery page; on the web
-                            that page is one write, `fulfilled`). Decline files the order under
-                            Cancelled with the reason the buyer is shown; Out of stock keeps its
-                            own shelf, because "the shelf was empty" is not a decision about the
-                            buyer. */}
-                        {(orderTab(o) === 'new' || orderTab(o) === 'paid') && (
+                            that page is one write, `fulfilled` plus the delivery and cash facts).
+                            Decline now asks **why** before it writes: a refusal without a reason is
+                            a wall, and that reason is both shown on the buyer's order and posted
+                            into their thread. Out of stock opens the same sheet with its chip
+                            already chosen, because "the shelf was empty" is its own word. */}
+                        {declineTarget?.id === o.id ? (
+                          <div style={{ background: '#1a1010', border: '1px solid #4a1d1d', borderRadius: 10, padding: 12, marginBottom: 8 }}>
+                            <p style={{ margin: '0 0 8px', color: '#ffb3b3', fontSize: 13, fontWeight: 800 }}>
+                              Why can’t you take this order? The buyer sees this.
+                            </p>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                              {DECLINE_REASONS.map(reason => (
+                                <button
+                                  key={reason}
+                                  type="button"
+                                  onClick={() => { setDeclineReason(reason); setDeclineProblem('') }}
+                                  style={{
+                                    padding: '7px 10px',
+                                    borderRadius: 999,
+                                    cursor: 'pointer',
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    background: declineReason === reason ? '#ff4444' : 'transparent',
+                                    color: declineReason === reason ? '#000' : '#ffb3b3',
+                                    border: `1px solid ${declineReason === reason ? '#ff4444' : '#4a1d1d'}`,
+                                  }}
+                                >
+                                  {reason}
+                                </button>
+                              ))}
+                            </div>
+                            <textarea
+                              value={declineNote}
+                              onChange={event => { setDeclineNote(event.target.value); setDeclineProblem('') }}
+                              maxLength={MAX_DECLINE_NOTE}
+                              placeholder={declineReason === 'Something else' ? 'Say it in your own words — this is what they read' : 'Anything to add? (optional)'}
+                              style={{ width: '100%', boxSizing: 'border-box', minHeight: 60, padding: 9, borderRadius: 8, border: '1px solid #333', background: '#111', color: '#fff', fontSize: 12, marginBottom: 6, resize: 'vertical' }}
+                            />
+                            <p style={{ margin: '0 0 8px', color: '#666', fontSize: 11 }}>
+                              {declineNote.length}/{MAX_DECLINE_NOTE} · it opens a chat with them, with the product and this reason
+                            </p>
+                            {declineProblem && (
+                              <p role="alert" style={{ margin: '0 0 8px', color: '#ffb3b3', fontSize: 12 }}>{declineProblem}</p>
+                            )}
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <button
+                                type="button"
+                                onClick={() => void submitDecline()}
+                                disabled={declineBusy}
+                                style={{ flex: 1, padding: 10, background: '#ff4444', color: '#000', border: 'none', borderRadius: 8, cursor: declineBusy ? 'default' : 'pointer', fontSize: 12, fontWeight: 800, opacity: declineBusy ? 0.6 : 1 }}
+                              >
+                                {declineBusy ? 'Sending…' : 'Send the reason'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setDeclineTarget(null); setDeclineProblem('') }}
+                                disabled={declineBusy}
+                                style={{ padding: '10px 14px', background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700 }}
+                              >
+                                Keep it
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                        (orderTab(o) === 'new' || orderTab(o) === 'paid') && (
                           <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                             {orderTab(o) === 'paid' || !['accepted', 'confirmed', 'awaiting_payment'].includes(String(o.status || '').toLowerCase()) ? (
                               <button onClick={() => updateOrderStatus(o.id, 'accepted')}
@@ -484,20 +664,21 @@ function OrderHistory() {
                               </button>
                             ) : null}
                             {isCodOrder(o) && (
-                              <button onClick={() => updateOrderStatus(o.id, 'fulfilled')}
+                              <button onClick={() => dispatchOrder(o)}
                                 style={{ flex: '1 1 30%', padding: '10px', background: COD_CYAN, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>
                                 ⇢ Dispatch
                               </button>
                             )}
-                            <button onClick={() => updateOrderStatus(o.id, 'cancelled', 'Declined by the shop')}
+                            <button onClick={() => openDecline(o)}
                               style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
                               ✕ Decline
                             </button>
-                            <button onClick={() => updateOrderStatus(o.id, 'out_of_stock')}
+                            <button onClick={() => openDecline(o, 'Out of stock')}
                               style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>
                               Out of stock
                             </button>
                           </div>
+                        )
                         )}
 
                         {/* ⭐ Ask for a rating. Only a delivered order can be rated at all, and the ask
