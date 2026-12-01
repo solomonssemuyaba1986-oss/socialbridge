@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSellerOrders, type SellerOrder } from './useSellerOrders.ts'
-import { postOrderDeclinedMessage, postOrderDeliveredMessage, postReviewRequestMessage } from './createBuyerOrder'
+import { postOrderAcceptedMessage, postOrderDeclinedMessage, postOrderDeliveredMessage, postReviewRequestMessage } from './createBuyerOrder'
 import {
   DECLINE_REASONS,
   MAX_DECLINE_NOTE,
@@ -146,6 +146,11 @@ function OrderHistory() {
   /** The order whose rating ask is being posted — so the button cannot be tapped twice. */
   const [reviewAskBusy, setReviewAskBusy] = useState('')
   /**
+   * The order being accepted: the status write and the sentence into the buyer's thread are two
+   * writes, and a second tap in between would post the sentence twice.
+   */
+  const [acceptBusy, setAcceptBusy] = useState('')
+  /**
    * ✕ The decline sheet: which order, the chip the shop chose, and the sentence it added. A decline
    * without a reason is a wall, so the reason is picked (and, for "Something else", typed) before
    * the order can be filed away — see `declineReasons.ts` for the words and the cap.
@@ -157,6 +162,11 @@ function OrderHistory() {
   const [declineBusy, setDeclineBusy] = useState(false)
   const now = useNow()
 
+  /**
+   * The seller's own half of one order move: the status, the reason when there is one, and whatever
+   * else the same write carries. `false` when the write did not happen, so a caller that also tells
+   * the buyer (accept) never says "accepted" about an order it could not move.
+   */
   const updateOrderStatus = async (
     orderId: string,
     status: string,
@@ -166,8 +176,8 @@ function OrderHistory() {
      * changed hands at the door. Spread last so a caller can never be silently ignored.
      */
     extra?: Record<string, unknown>,
-  ) => {
-    if (!userId) return
+  ): Promise<boolean> => {
+    if (!userId) return false
     const order = orders.find(o => o.id === orderId)
     const wasFulfilled = order?.status === 'fulfilled'
     try {
@@ -184,7 +194,7 @@ function OrderHistory() {
       })
     } catch (err) {
       console.error('Failed to update order status:', err)
-      return
+      return false
     }
     // How long the buyer waited, and what the seller did — the core of seller
     // fulfilment behaviour. (`fulfilled` is our confirmation; there is no
@@ -230,6 +240,43 @@ function OrderHistory() {
         productPrice: order.productPrice,
         quantity: String(order.quantity ?? '1'),
       })
+    }
+    return true
+  }
+
+  /**
+   * ✓ **Accept** — the yes, and the sentence that goes with it.
+   *
+   * The status write is `updateOrderStatus` (`accepted` + `acceptedAt`, the phone's
+   * `order_actions_service.dart` accept); this adds the half the web was missing: the buyer being
+   * told, in the thread they already track the order in. Cash on delivery turns the sentence around
+   * — there is no payment to send, only a handover to expect — which is `isCodOrder`'s job, not a
+   * separate button.
+   *
+   * The two writes are ordered the way the phone orders them, but not coupled: a thread that cannot
+   * take the message must never leave the order unanswered, so the status is written first and the
+   * shop is told plainly when the words did not reach the buyer.
+   */
+  const acceptOrder = async (order: SellerOrder) => {
+    if (!userId || acceptBusy) return
+    setAcceptBusy(order.id)
+    try {
+      const moved = await updateOrderStatus(order.id, 'accepted', undefined, { acceptedAt: serverTimestamp() })
+      let posted = false
+      if (moved && order.buyerUid) {
+        posted = await postOrderAcceptedMessage({
+          sellerId: userId,
+          buyerId: order.buyerUid,
+          buyerName: order.buyerName,
+          orderId: order.orderId || order.id,
+          cash: isCodOrder(order),
+        })
+      }
+      if (moved && order.buyerUid && !posted) {
+        alert('The order is accepted — but the buyer’s chat could not be reached. They will still see it in My orders.')
+      }
+    } finally {
+      setAcceptBusy('')
     }
   }
 
@@ -658,9 +705,9 @@ function OrderHistory() {
                         (orderTab(o) === 'new' || orderTab(o) === 'paid') && (
                           <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                             {orderTab(o) === 'paid' || !['accepted', 'confirmed', 'awaiting_payment'].includes(String(o.status || '').toLowerCase()) ? (
-                              <button onClick={() => updateOrderStatus(o.id, 'accepted')}
-                                style={{ flex: '1 1 30%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
-                                ✓ Accept
+                              <button onClick={() => void acceptOrder(o)} disabled={acceptBusy === o.id}
+                                style={{ flex: '1 1 30%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: acceptBusy === o.id ? 'default' : 'pointer', fontSize: '12px', fontWeight: '700', opacity: acceptBusy === o.id ? 0.6 : 1 }}>
+                                {acceptBusy === o.id ? 'Accepting…' : '✓ Accept'}
                               </button>
                             ) : null}
                             {isCodOrder(o) && (

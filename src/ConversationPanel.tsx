@@ -490,12 +490,31 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
               // place they learn the order is done — so the rating belongs right here: the stars,
               // one tap, authorised by this very order (`orderDocId`).
               const delivered = m.orderStatus === 'fulfilled'
+              /**
+               * A shop that cannot fill an order says so *in this thread*
+               * (`postOrderDeclinedMessage` → `declineReasons.declineMessageFor`), and that bubble
+               * is the last word the buyer has on the order — so it must not keep the green of a
+               * fresh purchase, nor promise that somebody will confirm anything. "Out of stock"
+               * keeps its own words, as it does on the buyer's orders list: an empty shelf is not
+               * a decision about the buyer.
+               */
+              const declinedWord = m.orderStatus === 'out_of_stock'
+                ? 'Out of stock'
+                : m.orderStatus === 'declined'
+                  ? 'Not accepted'
+                  : ''
+              const declined = declinedWord !== ''
+              const tone = declined
+                ? { border: '#4a1d1d', bg: '#1a1010', fg: '#ff6b6b', icon: '❌' }
+                : { border: green, bg: '#12210d', fg: green, icon: delivered ? '✅' : '📦' }
               const askToRate = delivered && !meIsSeller && Boolean(m.productId) && Boolean(m.orderDocId)
               return (
                 <div key={m.id} style={{ display: 'flex', justifyContent: 'center', margin: '4px 0' }}>
-                  <div style={{ background: '#12210d', border: `1px solid ${green}`, borderRadius: '12px', padding: '12px 16px', maxWidth: '90%', textAlign: 'center' }}>
-                    <div style={{ fontSize: 18 }}>{delivered ? '✅' : '📦'}</div>
-                    <div style={{ fontWeight: 800, fontSize: 13, color: green }}>{delivered ? 'Delivered' : 'Order Placed'}</div>
+                  <div style={{ background: tone.bg, border: `1px solid ${tone.border}`, borderRadius: '12px', padding: '12px 16px', maxWidth: '90%', textAlign: 'center' }}>
+                    <div style={{ fontSize: 18 }}>{tone.icon}</div>
+                    <div style={{ fontWeight: 800, fontSize: 13, color: tone.fg }}>
+                      {declined ? declinedWord : delivered ? 'Delivered' : 'Order Placed'}
+                    </div>
                     <div style={{ fontSize: 12, color: '#fff', fontWeight: 700, marginTop: 4 }}>Ref: {m.orderId || 'RT-...'}</div>
                     <div style={{ fontSize: 12, color: '#aaa', marginTop: 2 }}>
                       {m.productName} · UGX {m.productPrice} × {m.quantity}
@@ -506,7 +525,13 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
                         “{m.buyerNote}”
                       </div>
                     )}
-                    {delivered ? (
+                    {declined ? (
+                      // The one fact a decline owes the buyer: nothing was taken from them. The
+                      // shop's own reason is already in the sentence above (`declineMessageFor`).
+                      <div style={{ fontSize: 11, color: '#888', marginTop: 6 }}>
+                        Nothing was charged — the shop’s reason is in the message above.
+                      </div>
+                    ) : delivered ? (
                       askToRate ? (
                         <RatePrompt
                           sellerId={sellerId}

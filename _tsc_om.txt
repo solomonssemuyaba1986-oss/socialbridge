@@ -1,0 +1,6 @@
+﻿  ok  an accepted cash order says where the money is handed over
+  ok  a prepaid order is asked for the payment, because that is what it is
+  ok  an order with no reference still says something true
+  ok  the two branches differ in one fact only: the money
+
+4 order-message checks passed

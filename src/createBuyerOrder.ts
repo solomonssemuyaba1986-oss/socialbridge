@@ -5,6 +5,7 @@ import { orderBubbleText, variantLabel } from './productSheetUtils'
 import type { OrderLine } from './orderLines'
 import { referralFields } from './referral'
 import { declineMessageFor } from './declineReasons'
+import { acceptedMessageFor } from './orderMessages'
 
 export type CheckoutState = 'paying' | 'published' | 'abandoned'
 
@@ -182,6 +183,50 @@ export async function createOrderConversation(opts: {
     })
   } catch (err) {
     console.warn('Failed to create order conversation:', err)
+  }
+}
+
+/**
+ * The yes, said where the buyer is already looking.
+ *
+ * The phone has always posted this (`order_actions_service.dart`: the sentence, then the status);
+ * the web used to move the order and say nothing, so a buyer who had just been accepted by a web
+ * shop learned it only by opening My orders. The order itself is untouched by this call — the
+ * caller writes `status` first, exactly as the decline does, so a thread that cannot take the
+ * message can never be the reason an order stays unanswered.
+ *
+ * A plain message, not an order bubble: the thread already has the `type: 'order'` card from
+ * checkout, and a second one would read as a second order. Returns `false` when the thread could
+ * not take it, so the shop is told plainly rather than left believing the buyer was told.
+ */
+export async function postOrderAcceptedMessage(opts: {
+  sellerId: string
+  buyerId: string
+  sellerName?: string
+  buyerName?: string
+  /** The reference a human reads ("RT-AB12CD"). */
+  orderId: string
+  /** `pay_on_delivery` — the sentence turns around on the money. */
+  cash?: boolean
+}): Promise<boolean> {
+  try {
+    if (!opts.buyerId || opts.buyerId === opts.sellerId) return false
+    const text = acceptedMessageFor({ orderId: opts.orderId, cash: opts.cash })
+    const conversationId = await bumpConversationHeader({ ...opts, senderId: opts.sellerId, lastMessage: text })
+
+    await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
+      senderId: opts.sellerId,
+      text,
+      // No `type`: this is a sentence, and the thread draws it as one (the phone posts the same).
+      // `orderId` is carried so a reader can find the order the sentence is about.
+      orderId: opts.orderId,
+      status: 'sent',
+      createdAt: serverTimestamp(),
+    })
+    return true
+  } catch (err) {
+    console.warn('Failed to post the accepted message:', err)
+    return false
   }
 }
 

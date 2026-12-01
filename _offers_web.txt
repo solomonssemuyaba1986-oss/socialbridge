@@ -1,0 +1,73 @@
+﻿accountStrength.ts:140: export function shouldOfferContacts(input: {
+africa.ts:4: * A phone number is the strongest identity rachett can offer in the markets we are built for:
+browseSort.ts:15: *    already put it. `nearbyNeedsArea()` is what a page asks before offering the option at all.
+browseSort.ts:16: *  - **Every key has words.** The select's options come from here, so a sort can never be offered
+browseSort.ts:17: *    without saying what it does — and no page can quietly offer a different set.
+buyerName.ts:21: /** Ready to show and ready to keep — '' when we genuinely have nothing to offer. */
+buyerName.ts:96: * offer nothing and simply ask.
+buyerTabs.ts:6: * The phone's **My orders** tab offers **All, Waiting, Paid, Delivered, Cancelled**, and the web
+buyerTabs.ts:7: * page offered *Active / Past* with its own sentences ("Waiting for the seller", "Not available").
+createBuyerOrder.ts:160: /** Which product — the delivered bubble needs it to offer the rating. */
+emptyBag.ts:5: * decides what that screen offers instead, and it is pure on purpose — no React, no Firestore, no
+emptyBag.ts:69: /** Where tapping it goes. Never empty: a suggestion with no door is not offered at all. */
+emptyBag.ts:269: * A bag with nothing in it says what it can offer, and never congratulates itself on offering it.
+marketing.ts:308: * The single green button: exactly one next best action, chosen from the numbers rather than offered
+orderTabs.ts:6: * phone's Orders screen offers **New, Paid, Delivered, Cancelled, Out of stock**, and this page
+orderTabs.ts:7: * used to offer *All, Pending, Confirmed, Out of Stock* — two vocabularies over one collection,
+productSheetUtils.ts:47: * When a product offers exactly one colour (or one size), there is nothing to ask — that *is* the
+productSheetUtils.ts:90: * Has the buyer chosen everything this product actually offers? A product with no colours
+qrCanvas.ts:180: * refused the window (a pop-up blocker), so the caller can offer the download instead.
+quickReplies.ts:26: 'I can offer free delivery for this order.',
+returnView.ts:123: * inside their 48 hours, or it is already finished. Offering care early would quietly undermine the
+reviewUtils.ts:87: /** Only tags we actually offer, de-duplicated, capped — never free text posing as a tag. */
+searchRank.ts:16: * And when nothing matches, `didYouMean` offers the correction off the real words on the market,
+shareStore.ts:2: * Sharing a shop, once, for every screen that offers it.
+useAccountStrength.ts:20: shouldOfferContacts,
+useAccountStrength.ts:84: /** Whether contact discovery has never been offered for this account. */
+useAccountStrength.ts:210: contactsDue: shouldOfferContacts({
+useBuyerName.ts:140: /** Their confirmed name, or the suggestion to show in offers — never a bare "Buyer". */
+useBuyerName.ts:285: /** Their name, or our suggestion for it — '' when we have nothing to offer. */
+usePaymentPhone.ts:30: * The number the checkout starts with, and the one it offers to save.
+useProductReviews.ts:188: * "We have asked about this order." Written the first time the quiet fallback on My Orders offers
+userMemory.ts:13: /** Save the last signed-in user so sign-in screens can offer one-tap "Continue as". */
+useSellerDirectory.ts:59: // answer, and a shelf that cannot be opened is simply not offered.
+useSellerOrders.ts:75: * this is both the record that the ask went out and the reason the button stops offering it.
+useSmsOtp.ts:70: if (!supported) return 'Type the code from your messages; some keyboards offer it above the keys.'
+useSuggestions.ts:100: const offer = (suggestion: Suggestion, matchedText: string) => {
+useSuggestions.ts:119: offer(row, store.businessName)
+useSuggestions.ts:122: offer({ ...row, id: `store-alias-${store.slug}-${alias}`, sub: `Store · was “${alias}”` }, alias)
+useSuggestions.ts:127: offer({
+useSuggestions.ts:139: offer({ kind: 'category', id: `category-${category}`, label: category, sub: 'Category' }, category)
+useSuggestions.ts:143: offer({ kind: 'recent', id: `recent-${term}`, label: term, sub: 'Recent search' }, term)
+AgeGenderAsk.tsx:25: *  - **It never offers a way past.** There is no Later and no cancel: both answers are required.
+AgeGenderAsk.tsx:26: *    What it does offer is "Prefer not to say" on each question, so required never means being
+App.tsx:212: guests: the page explains the account they could make, then offers it. */}
+BagPage.tsx:55: * The small cards an empty bag offers: their own trail on the left of the page, then what is moving.
+BagPage.tsx:164: * What an empty bag offers instead of nothing.
+BagPage.tsx:187: // Their own rail sits directly above this one — never offer back what they just looked at.
+BagPage.tsx:206: * shape, but a re-render is not. And an empty shelf is not fired at all: a page that offered
+BagPage.tsx:207: * nothing is a different fact from a page that offered a shelf nobody touched.
+BagPage.tsx:519: {/* Nothing saved yet — so the top of the page says what it *can* offer, and offers it. */}
+BuyerOrders.tsx:239: * and the two reads that can veto the offer — "we have asked before?" (the marker is written once
+BuyerOrders.tsx:271: // Marked the moment it is shown: the card is offered once, and never comes back.
+BuyerOrders.tsx:733: the rating is in — no form, no page to visit. Offered once per order, ever
+BuyerOrders.tsx:774: thing a buyer looks for, so it is offered on every order — the sheet explains the rest. */}
+CareSheet.tsx:59: /** Without an order, the issues that only make sense about one are not offered at all. */
+ComingSoon.tsx:24: '/services-delivery': 'Services & Delivery is how a shop sells its time as well as its stock: a repair, a delivery run, a fitting, a lesson, a job going at your business. A buyer books it in the same chat and the two of you agree the price and the day. It is being built. Until it opens, list what you offer under the “Services” or “Job & Work” category in Products.',
+ConversationPanel.tsx:354: * here. So the same one-tap ask is offered once more under the composer, and only then: while the
+Dashboard.tsx:233: * The row is offered as the product *now* (`ViewHistory` re-reads it first, and drops a row whose
+GuestOrderActions.tsx:244: // Nothing left to offer and nothing just done: a member's settled order draws nothing at all.
+main.tsx:22: {/* Outside the router on purpose: if a screen throws, the boundary must still offer a way
+Marketing.tsx:12: *   • "Create an offer" is a real feature nobody has built yet, so it ships as a card that says
+Marketing.tsx:418: {/* ── Offers: honest about not existing yet ────────────────────────────────────── */}
+Marketing.tsx:419: <Section id="offers" title="🎁 Create an offer">
+NearbyPage.tsx:459: * note; here the empty state has its own words, because it can also offer a wider radius).
+NewsPage.tsx:5: *   1. tell the person whether their account has one strong way in or two, and offer the missing
+NotFound.tsx:8: * Now it says so, and offers the one thing people want next: the market.
+OrderHistory.tsx:104: * refuses anything else, so this list can only ever offer what the write will accept.
+PawapayCheckout.tsx:10: *   - **never offers a rail the seller has not enabled.** The number determines the network;
+ProductSheet.tsx:387: {/* No options listed: rather than an empty section, offer the question a buyer
+ProfilePage.tsx:16: *    (a name on this phone, a bag, a history) and offers the one step that changes that.
+ReceivedButton.tsx:16: /** Told after the server accepted the tick — the row can offer the rating next. */
+SignIn.tsx:58: * The one-tap banner is a Google popup, so it is only offered to a remembered Google account.
+SignIn.tsx:60: * provider and is not offered a button that would open the wrong account.
