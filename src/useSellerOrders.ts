@@ -9,6 +9,14 @@ export interface SellerOrder {
   buyerName: string
   /** Who placed it — the seller needs it to reach them in the thread. */
   buyerUid?: string
+  /** How the shop can ring the buyer. Written at checkout, or by "Please log in" after it. */
+  buyerPhone?: string
+  /** The buyer's email, when they logged in with Google after sending the order. */
+  buyerEmail?: string
+  /** True when the buyer proved the phone with a code. */
+  verified?: boolean
+  /** True when the order was placed without an account (an rgID). */
+  buyerGuest?: boolean
   productName: string
   productPrice: string
   quantity: number | string

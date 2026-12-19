@@ -407,6 +407,27 @@ service cloud.firestore {
               && request.resource.data.receivedBy == 'buyer'
             )
           );
+        // 📞 How the shop reaches this buyer — added *after* the order was sent, by the guest who
+        // placed it once they sign in ("Please log in"). It is the buyer's own contact, so it is
+        // theirs to write and nobody else's; four fields and nothing else, only on their own sent
+        // order, and `verified` only ever goes from absent/false to true — a proved number can
+        // never be un-proved by the browser. The phone is E.164 and the email has an @ and a dot,
+        // because the seller's card prints whatever lands here.
+        allow update: if request.auth != null
+          && resource.data.buyerUid == request.auth.uid
+          && resource.data.get('checkoutState', '') != 'paying'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['buyerPhone', 'buyerEmail', 'verified', 'contactAddedAt'])
+          && (!('buyerPhone' in request.resource.data)
+              || (request.resource.data.buyerPhone is string
+                  && request.resource.data.buyerPhone.matches('^\\+\\d{8,15}$')))
+          && (!('buyerEmail' in request.resource.data)
+              || (request.resource.data.buyerEmail is string
+                  && request.resource.data.buyerEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')))
+          && (resource.data.get('verified', false) != true
+              || request.resource.data.get('verified', false) == true)
+          && (!('contactAddedAt' in request.resource.data)
+              || request.resource.data.contactAddedAt is int);
         allow delete: if request.auth.uid == sellerId;
       }
 

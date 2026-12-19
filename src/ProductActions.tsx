@@ -2,7 +2,8 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { auth } from './firebase'
 import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import { createCheckoutOrder } from './createBuyerOrder'
-import PawapayCheckout, { type Stage } from './PawapayCheckout'
+import { publishCashOrder } from './orderCheckout'
+import GuestLoginPrompt from './GuestLoginPrompt'
 import { orderPriceNumber, orderQuantityNumber, type OrderLine } from './orderLines'
 import { useDraft } from './useDraft'
 import { uploadImageToCloudinary } from './uploadImage'
@@ -32,8 +33,13 @@ type Props = {
 
 /**
  * The Order + Message modals shared by Browse and Nearby — same fields, same
- * guest verification flow (OTP), same drafts, quick replies and photo attach.
- * The host page only owns which product is open.
+ * drafts, quick replies and photo attach. The host page only owns which product
+ * is open.
+ *
+ * An order is pay-on-delivery and sent the moment the buyer taps: the draft is
+ * written and `publishCashOrder` runs in the same breath, so the shop has it at
+ * once. A guest is then offered "Please log in" over the acknowledgement
+ * (`GuestLoginPrompt`) — never before the order.
  */
 export default function ProductActions({
   orderProduct,
@@ -57,11 +63,16 @@ export default function ProductActions({
    */
   const shownName = buyerName.trim() || myName.name
   const [orderSuccess, setOrderSuccess] = useState(false)
-  /** The draft order behind the payment step — Firestore id for the server, `RT-…` for the buyer. */
+  /** The draft order behind the acknowledgement — Firestore id for the server, `RT-…` for the buyer. */
   const [orderDocId, setOrderDocId] = useState('')
   const [orderRef, setOrderRef] = useState('')
-  const [placedQuantity, setPlacedQuantity] = useState('1')
-  const [payStage, setPayStage] = useState<Stage>('choice')
+  /** The anonymous uid the order was placed under, so the popup can ask them to keep it. */
+  const [guestUid, setGuestUid] = useState('')
+  /** A draft is being written, or it is being published to the shop. */
+  const [placing, setPlacing] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [publishNote, setPublishNote] = useState('')
   const [showQuickReplies, setShowQuickReplies] = useState(false)
   const [photoUrl, setPhotoUrl] = useState('')
   const [photoUploading, setPhotoUploading] = useState(false)
@@ -98,13 +109,14 @@ export default function ProductActions({
   )
 
   const closeOrder = () => {
-    // Closing unmounts the only thing watching a live prompt, so never do it mid-payment.
-    if (payStage === 'waiting') return
+    // Closing while the request is in the air would lose the only place the reference is shown.
+    if (placing || publishing) return
     setOrderSuccess(false)
     setOrderDocId('')
     setOrderRef('')
-    setPlacedQuantity('1')
-    setPayStage('choice')
+    setGuestUid('')
+    setSendError('')
+    setPublishNote('')
     onCloseOrder()
   }
 
@@ -155,6 +167,14 @@ export default function ProductActions({
       ...(orderVariant?.color ? { color: orderVariant.color } : {}),
       ...(orderVariant?.size ? { size: orderVariant.size } : {}),
     }
+    // A draft that already exists is a *retry*: publish that one rather than writing a second.
+    if (orderDocId) {
+      await publishDraft(orderProduct.sellerId, orderDocId, String(qty))
+      return
+    }
+
+    setPlacing(true)
+    setSendError('')
     try {
       const { orderRef: orderDoc, orderId } = await createCheckoutOrder(orderProduct.sellerId, {
         buyerName: shownName.trim(),
@@ -176,28 +196,52 @@ export default function ProductActions({
       })
       setOrderDocId(orderDoc.id)
       setOrderRef(orderId)
-      setPlacedQuantity(String(qty))
-      setPayStage('choice')
+      setGuestUid(user.isAnonymous ? user.uid : '')
+      setPlacing(false)
+      // Pay on delivery, sent at once: the shop sees the order the moment the buyer taps, and
+      // nothing on this client waits for a payment rail it does not have.
+      await publishDraft(orderProduct.sellerId, orderDoc.id, String(qty))
+    } catch (err) {
+      console.error('Order failed:', err)
+      setPlacing(false)
+      setSendError('We could not save the order. Check your connection and try again.')
+    }
+  }
+
+  /**
+   * Show the draft to the shop as a pay-on-delivery order. The draft is kept if this fails, so
+   * "Send order" again publishes the same order instead of writing a second one.
+   */
+  const publishDraft = async (sellerId: string, docId: string, qty: string) => {
+    setPublishing(true)
+    setSendError('')
+    try {
+      const sent = await publishCashOrder(sellerId, docId)
+      setPublishNote(sent.published ? '' : 'This order was already sent.')
       setOrderSuccess(true)
-      // The form is cleared; the sheet stays open on the payment step.
+      // The form is cleared; the card stays open on the acknowledgement.
       setBuyerName('')
       setQuantity('1')
       setDeliveryArea('')
       setOrderMessage('')
+      handleOrderComplete(qty)
     } catch (err) {
-      console.error('Order failed:', err)
-      alert('Failed to place order. Try again.')
+      console.warn('Order publish failed:', err)
+      const why = String((err as { message?: string })?.message || '')
+      setSendError(why && why.length <= 200 ? why : 'We could not send the order to the shop just now. Try again.')
+    } finally {
+      setPublishing(false)
     }
   }
 
-  /** Fired once, by the payment sheet, after the order is genuinely sent. */
-  const handleOrderComplete = () => {
+  /** Fired once, after the order is genuinely sent. */
+  const handleOrderComplete = (qty: string) => {
     if (!orderProduct) return
     trackEvent('order_placed', {
       productId: orderProduct.id,
       sellerId: orderProduct.sellerId,
       price: orderProduct.price,
-      quantity: placedQuantity,
+      quantity: qty,
       channel: detectSource(),
       surface,
     })
@@ -288,32 +332,27 @@ export default function ProductActions({
                 <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#12210d', border: `2px solid ${green}`, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: 24 }}>
                   📦
                 </div>
-                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Send order</h3>
-                <p style={{ color: '#777', fontSize: 12, margin: '0 0 14px', textAlign: 'left' }}>
-                  {orderProduct.businessName || 'The seller'} is only told once the order is sent.
+                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Order sent — the shop has it</h3>
+                <p style={{ color: '#888', fontSize: 13, margin: '0 0 6px', textAlign: 'left', lineHeight: 1.5 }}>
+                  {orderProduct.businessName || 'The seller'} has your order and will confirm it in your rachett chat.
+                  {' '}Pay cash when it arrives.
                 </p>
-                {orderDocId && (
-                  <PawapayCheckout
+                {orderRef && (
+                  <p style={{ color: green, fontWeight: 800, fontSize: 14, margin: '0 0 4px', textAlign: 'left', letterSpacing: 0.5 }}>{orderRef}</p>
+                )}
+                {publishNote && <p style={{ color: '#ffb020', fontSize: 12, margin: '0 0 4px', textAlign: 'left' }}>{publishNote}</p>}
+                {guestUid && (
+                  <GuestLoginPrompt
+                    guestUid={guestUid}
                     sellerId={orderProduct.sellerId}
-                    sellerName={orderProduct.businessName || 'Seller'}
-                    items={[{
-                      productId: orderProduct.id,
-                      productName: orderProduct.name,
-                      productPrice: orderProduct.price,
-                      quantity: orderQuantityNumber(placedQuantity),
-                      ...(orderProduct.imageUrl ? { productImage: orderProduct.imageUrl } : {}),
-                      ...(orderVariant?.color ? { color: orderVariant.color } : {}),
-                      ...(orderVariant?.size ? { size: orderVariant.size } : {}),
-                    }]}
                     orderDocId={orderDocId}
-                    orderRef={orderRef}
-                    onStageChange={setPayStage}
-                    onComplete={handleOrderComplete}
+                    orderKeys={orderDocId ? [`${orderProduct.sellerId}/${orderDocId}`] : []}
                   />
                 )}
                 <button onClick={closeOrder}
-                  style={{ width: '100%', marginTop: 14, padding: 12, background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 10, cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>
-                  {payStage === 'waiting' ? 'Waiting for your phone — keep this open' : 'Close'}
+                  disabled={placing || publishing}
+                  style={{ width: '100%', marginTop: 14, padding: 12, background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 10, cursor: placing || publishing ? 'default' : 'pointer', fontSize: 14, fontWeight: 700 }}>
+                  Close
                 </button>
               </div>
             ) : (
@@ -346,9 +385,15 @@ export default function ProductActions({
                 <p style={{ margin: '0 0 10px', color: '#777', fontSize: 12, textAlign: 'left' }}>
                   No account needed. We keep the order for you and give you a code to track it.
                 </p>
+                {sendError && (
+                  <p role="alert" style={{ margin: '0 0 10px', padding: '9px 11px', borderRadius: 10, background: '#2a0d0d', border: '1px solid #f55', color: '#ffb3b3', fontSize: 12, lineHeight: 1.5, textAlign: 'left' }}>
+                    {sendError}
+                  </p>
+                )}
                 <button onClick={handleOrder}
-                    style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
-                    Send order · UGX {(orderPriceNumber(orderProduct.price) * orderQuantityNumber(quantity)).toLocaleString('en-US')}
+                    disabled={placing || publishing}
+                    style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: placing || publishing ? 'wait' : 'pointer', opacity: placing || publishing ? 0.7 : 1, fontSize: '15px', marginBottom: '12px' }}>
+                    {placing ? 'Sending…' : publishing ? 'Telling the shop…' : `Send order · UGX ${(orderPriceNumber(orderProduct.price) * orderQuantityNumber(quantity)).toLocaleString('en-US')}`}
                   </button>
                 <button onClick={closeOrder}
                   style={{ width: '100%', padding: '12px', background: 'transparent', color: '#555', border: '1px solid #222', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' }}>

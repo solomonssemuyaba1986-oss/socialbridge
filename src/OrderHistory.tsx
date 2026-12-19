@@ -565,6 +565,13 @@ function OrderHistory() {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <p style={{ margin: '0 0 4px', fontWeight: '700', fontSize: '15px' }}>{o.buyerName}</p>
+                          {(o.buyerPhone || o.buyerEmail) && (
+                            <p style={{ margin: '0 0 4px', color: '#aaa', fontSize: '12px', fontWeight: '700' }}>
+                              {o.buyerPhone ? `📞 ${o.buyerPhone}` : ''}
+                              {o.buyerPhone && o.buyerEmail ? ' · ' : ''}
+                              {o.buyerEmail ? `✉️ ${o.buyerEmail}` : ''}
+                            </p>
+                          )}
                           <p style={{ margin: 0, color: '#888', fontSize: '13px' }}>
                             {lines.length > 1 ? `${lines.length} items · ${itemCount} units` : `${o.productName} × ${o.quantity}`}
                             {lines.length === 1 && lineVariantWords(lines[0]) && <span style={{ color: '#ddd', fontWeight: 700 }}> · {lineVariantWords(lines[0])}</span>}

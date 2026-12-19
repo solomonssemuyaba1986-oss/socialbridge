@@ -1067,12 +1067,17 @@ exports.pawapayPaymentStatus = onCall(
 )
 
 /**
- * The buyer chose to pay on delivery (the shop has no online rail). This is the same publish
- * boundary as a paid order, with one difference: no money has moved, so the order stays `pending`
- * and carries the honest word `pay_on_delivery`.
+ * The buyer chose to pay on delivery. This is the same publish boundary as a paid order, with one
+ * difference: no money has moved, so the order stays `pending` and carries the honest word
+ * `pay_on_delivery`.
  *
- * A draft with a live or completed online payment is refused — a buyer must not be able to turn a
- * payment in progress into a delivery promise by tapping a second button.
+ * Pay-on-delivery is offered on **every** shop, whether or not it also takes mobile money: the
+ * order is a request the seller accepts or declines, and cash at the door is how the phone app has
+ * always sent one. Refusing it for a shop with a rail switched on is what left a phone order stuck
+ * as an unseen draft, so there is no rail check here any more.
+ *
+ * A draft with a live or completed online payment is still refused — a buyer must not be able to
+ * turn a payment in progress into a delivery promise by tapping a second button.
  */
 exports.publishCashOrder = onCall(async (request) => {
   const uid = request.auth && request.auth.uid
@@ -1105,15 +1110,6 @@ exports.publishCashOrder = onCall(async (request) => {
     }
   }
 
-  // Pay-on-delivery is the fallback for a shop that has no online rail — not a way around paying
-  // one that does. A direct call cannot turn an online checkout into an unpaid order.
-  const sellerSnap = await db.collection('sellers').doc(sellerId).get()
-  const methods = sellerSnap.exists ? sellerSnap.data().paymentMethods : null
-  const hasOnlineRail = Boolean(methods && ((methods.mtn && methods.mtn.enabled) || (methods.airtel && methods.airtel.enabled)))
-  if (hasOnlineRail) {
-    throw new HttpsError('failed-precondition', 'This shop accepts mobile money. Pay online to send the order.')
-  }
-
   const result = await publishDraftOrder(orderRef, order, {
     paymentMethod: 'cash',
     paymentStatus: 'pay_on_delivery',
@@ -1126,6 +1122,138 @@ exports.publishCashOrder = onCall(async (request) => {
   }
 })
 
+
+/**
+ * Handing a guest's things to the account they just signed in to.
+ *
+ * A guest orders, chats and hearts things under a real anonymous Firebase uid. When that person
+ * later signs in to an account that already existed — a Google account, or a number with an
+ * account behind it — Firebase hands them *that* account's uid, and the guest uid is left behind
+ * with the orders on it. A browser may not rewrite `buyerUid` or `buyerId` (`firestore.rules`), so
+ * this callable is the only thing that can bring them across.
+ *
+ * Who is asking is proved twice: the caller's own ID token (the account that will own the data)
+ * and the guest's ID token (the session that owned it). A guest that has since become a real
+ * account is refused — its data is already its own. Every move is idempotent: a document already
+ * owned by the account is skipped, so a retry costs nothing.
+ *
+ * What it does NOT move: a review or rating already written stands under the name that wrote it.
+ * Those are a shop's record of a delivery, and rewriting their author is not this call's business.
+ */
+exports.adoptGuestData = onCall(async (request) => {
+  const uid = request.auth && request.auth.uid
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in to keep your orders.')
+  const guestUid = text(request.data && request.data.guestUid)
+  const guestToken = text(request.data && request.data.guestIdToken)
+  if (!guestUid || !guestToken) throw new HttpsError('invalid-argument', 'There is nothing to hand over.')
+  const nothing = { adopted: true, orders: 0, conversations: 0, likes: 0 }
+  if (guestUid === uid) return nothing
+
+  let decoded
+  try {
+    decoded = await admin.auth().verifyIdToken(guestToken)
+  } catch (err) {
+    throw new HttpsError('permission-denied', 'That guest session has expired. Sign in again to keep your orders.')
+  }
+  if (decoded.uid !== guestUid) {
+    throw new HttpsError('permission-denied', 'That guest session belongs to someone else.')
+  }
+
+  const guest = await admin.auth().getUser(guestUid).catch(() => null)
+  if (!guest) return nothing
+  if (guest.phoneNumber || guest.email) {
+    throw new HttpsError('failed-precondition', 'That guest already signed in as an account of its own.')
+  }
+
+  const now = admin.firestore.FieldValue.serverTimestamp()
+
+  // 1. Orders. The phone sends the keys it wrote down (`sellerId/orderId`), and each one is read
+  //    before it moves: only an order this guest really placed can come along.
+  let orders = 0
+  const keys = Array.isArray(request.data && request.data.orderKeys) ? request.data.orderKeys : []
+  for (const key of keys.slice(0, 200)) {
+    const parts = String(key || '').split('/')
+    if (parts.length !== 2 || !parts[0] || !parts[1]) continue
+    const ref = db.collection('sellers').doc(parts[0]).collection('orders').doc(parts[1])
+    const snap = await ref.get()
+    if (!snap.exists) continue
+    if (snap.data().buyerUid !== guestUid) continue
+    await ref.update({ buyerUid: uid, adoptedFrom: guestUid, adoptedAt: now })
+    orders += 1
+  }
+
+  // 2. The inbox: one thread per seller, keyed by `sorted(sellerId, buyerId).join('_')`. A thread
+  //    the account already has with the same seller is merged into — the guest's messages are
+  //    copied in with their author moved to the account, and the guest's copy is removed.
+  let conversations = 0
+  const convoSnap = await db.collection('conversations').where('buyerId', '==', guestUid).get()
+  for (const convo of convoSnap.docs) {
+    const data = convo.data()
+    const sellerId = text(data.sellerId)
+    if (!sellerId) continue
+    const targetId = [sellerId, uid].sort().join('_')
+    const targetRef = db.collection('conversations').doc(targetId)
+    const targetSnap = await targetRef.get()
+
+    const messages = await convo.ref.collection('messages').get()
+    let newest = null
+    let fromSeller = 0
+    for (const message of messages.docs) {
+      const m = message.data()
+      const senderId = m.senderId === guestUid ? uid : m.senderId
+      if (senderId === sellerId) fromSeller += 1
+      const createdAtMs = m.createdAt && typeof m.createdAt.toMillis === 'function' ? m.createdAt.toMillis() : 0
+      if (createdAtMs && (!newest || createdAtMs > newest.createdAtMs)) {
+        newest = { createdAtMs, text: text(m.text), senderId, createdAt: m.createdAt }
+      }
+      await targetRef.collection('messages').doc(message.id).set({ ...m, senderId })
+    }
+
+    if (!targetSnap.exists) {
+      const { buyerId: _buyerId, ...rest } = data
+      await targetRef.set({
+        ...rest,
+        sellerId,
+        buyerId: uid,
+        ...(newest ? { lastMessage: newest.text, lastMessageBy: newest.senderId } : {}),
+        unreadByBuyer: fromSeller > 0,
+        unreadByBuyerCount: fromSeller,
+        adoptedFrom: guestUid,
+        adoptedAt: now,
+      })
+    } else if (messages.size > 0) {
+      await targetRef.set({
+        ...(newest ? { lastMessage: newest.text, lastMessageBy: newest.senderId, lastMessageAt: newest.createdAt } : {}),
+        ...(fromSeller > 0 ? { unreadByBuyer: true, unreadByBuyerCount: admin.firestore.FieldValue.increment(fromSeller) } : {}),
+        adoptedFrom: guestUid,
+        adoptedAt: now,
+      }, { merge: true })
+    }
+
+    for (const message of messages.docs) await message.ref.delete()
+    await convo.ref.delete()
+    conversations += 1
+  }
+
+  // 3. Hearts. `users/{guest}/likes/{productId}` is copied to the account (an id the account
+  //    already liked is left as it is) and the guest's copy is removed.
+  let likes = 0
+  const likesSnap = await db.collection('users').doc(guestUid).collection('likes').get()
+  for (const like of likesSnap.docs) {
+    const target = db.collection('users').doc(uid).collection('likes').doc(like.id)
+    const existing = await target.get()
+    if (!existing.exists) {
+      await target.set({ ...like.data(), adoptedFrom: guestUid })
+      likes += 1
+    }
+    await like.ref.delete()
+  }
+
+  if (orders || conversations || likes) {
+    console.log(`[adoption] ${guestUid} -> ${uid}: ${orders} order(s), ${conversations} thread(s), ${likes} heart(s)`)
+  }
+  return { adopted: true, orders, conversations, likes }
+})
 
 /**
  * A checkout that was opened and then abandoned leaves a hidden draft. Nothing can see it, but it
