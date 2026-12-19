@@ -97,7 +97,7 @@ export default function GuestLoginPrompt({
     if (sellerId && orderDocId) {
       await attachOrderContact(sellerId, orderDocId, contact)
     }
-    trackEvent('guest_login_done', { via, adopted: Boolean(guestUid && newUid && newUid !== guestUid) })
+    trackEvent('signin_completed', { via, adopted: Boolean(guestUid && newUid && newUid !== guestUid) })
     setDoneVia(via)
     onSignedIn?.({ via, uid: newUid })
   }
