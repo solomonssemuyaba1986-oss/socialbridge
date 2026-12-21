@@ -59,19 +59,23 @@ const PHONE_E164 = /^\+\d{8,15}$/
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /**
- * Put the contact the buyer just proved on the order they just sent. The rules accept exactly
- * these four fields on the buyer's own order, and only ever flip `verified` to true.
+ * Put the contact the buyer gave on the order they just sent. The rules accept exactly these four
+ * fields on the buyer's own order, and only ever flip `verified` to true.
+ *
+ * `proved` is the caller's word that a code was checked: `GuestLoginPrompt` has just verified one,
+ * the "Order sent" card has not. A number typed without a code still lets the shop ring — it just
+ * does not claim to have been proved, so `verified` is written for the OTP path only.
  */
 export async function attachOrderContact(
   sellerId: string,
   orderDocId: string,
-  contact: { phone?: string; email?: string },
+  contact: { phone?: string; email?: string; proved?: boolean },
 ): Promise<boolean> {
   if (!sellerId || !orderDocId) return false
   const patch: Record<string, unknown> = { contactAddedAt: Date.now() }
   if (contact.phone && PHONE_E164.test(contact.phone)) {
     patch.buyerPhone = contact.phone
-    patch.verified = true
+    if (contact.proved) patch.verified = true
   }
   if (contact.email && EMAIL_SHAPE.test(contact.email)) patch.buyerEmail = contact.email
   if (!('buyerPhone' in patch) && !('buyerEmail' in patch)) return false

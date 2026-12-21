@@ -6,7 +6,7 @@ import { nameLabel } from './buyerName'
 import { createCheckoutOrder } from './createBuyerOrder'
 import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import { publishCashOrder } from './orderCheckout'
-import GuestLoginPrompt from './GuestLoginPrompt'
+import { OrderContactAsk } from './OrderSentCard'
 import { groupBagForCheckout, shopCheckoutWords, type BagCheckoutItem, type ShopCheckout } from './bagCheckout'
 import { combineOrderLines, type OrderLine } from './orderLines'
 import { detectSource } from './tracking'
@@ -80,11 +80,9 @@ export default function BagCheckoutSheet({
    * same order instead of writing a second one.
    */
   const [draft, setDraft] = useState<Draft | null>(null)
-  /** The anonymous uid the order was sent under, while the "Please log in" popup can still ask. */
-  const [guestUid, setGuestUid] = useState('')
   const [paid, setPaid] = useState<ShopPaid[]>([])
   const [lastPaid, setLastPaid] = useState<ShopPaid | null>(null)
-  /** The order document the last acknowledgement is about — where the "Please log in" contact lands. */
+  /** The order document the last acknowledgement is about — where the optional number lands. */
   const [lastOrderDocId, setLastOrderDocId] = useState('')
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
@@ -192,7 +190,6 @@ export default function BagCheckoutSheet({
         itemCount: current.itemCount,
       }
       setDraft(next)
-      setGuestUid(user.isAnonymous ? user.uid : '')
       await publishDraft(next)
     } catch (err) {
       console.error('Could not start the bag order:', err)
@@ -346,13 +343,12 @@ export default function BagCheckoutSheet({
                 </p>
               </div>
             )}
-            {guestUid && lastPaid && lastOrderDocId && (
-              <GuestLoginPrompt
+            {lastPaid && lastOrderDocId && (
+              <OrderContactAsk
                 key={lastOrderDocId}
-                guestUid={guestUid}
                 sellerId={lastPaid.sellerId}
                 orderDocId={lastOrderDocId}
-                orderKeys={[`${lastPaid.sellerId}/${lastOrderDocId}`]}
+                sellerName={lastPaid.name}
               />
             )}
             {current ? (

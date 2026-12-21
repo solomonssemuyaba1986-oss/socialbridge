@@ -269,14 +269,44 @@ service cloud.firestore {
       match /orders/{orderId} {
         allow read: if request.auth.uid == sellerId
           || (request.auth != null && resource.data.buyerUid == request.auth.uid);
-        // Every order starts as the buyer's hidden draft. The server publishes it on payment (or
-        // when the buyer chooses pay-on-delivery); a browser is never allowed to do that itself.
+        // Every order starts as the buyer's hidden draft. Payment publishes it from the server;
+        // pay on delivery publishes it from the buyer's own browser, in the clause just below the
+        // create rule (nothing else of the draft may be moved by a browser).
         allow create: if request.auth != null
           && request.resource.data.buyerUid == request.auth.uid
           && request.resource.data.buyerUid != sellerId
           && request.resource.data.status == 'pending'
           && request.resource.data.checkoutState == 'paying'
           && request.resource.data.read == true;
+        // Send order (pay on delivery) -- the buyer's own half, and the only move a buyer may make.
+        //
+        // This is the publish `publishCashOrder` used to do in a Cloud Function
+        // (`functions/index.js`). rachett is on the Spark plan, so nothing is deployed there and the
+        // transition lives here instead, in the same shape it had on the server: the hidden draft
+        // (`checkoutState: 'paying'`, `read: true`) becomes an order the shop can see.
+        //
+        // It is one-way on purpose. Only a draft may be published, and only once: `resource` must
+        // still be `paying` with no `publishedAt`, so a published order can never be published
+        // again (one bubble, one count) and never walked back to a draft. The seven fields below
+        // are the whole write -- the price, the lines, the status and the owner cannot travel with
+        // it -- and every value is pinned here rather than trusted from the browser.
+        allow update: if request.auth != null
+          && resource.data.buyerUid == request.auth.uid
+          && resource.data.checkoutState == 'paying'
+          && !('publishedAt' in resource.data)
+          && resource.data.status == 'pending'
+          && !(resource.data.get('paymentStatus', '') in ['initiated', 'completed'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'checkoutState', 'publishedAt', 'publishedBy', 'read',
+               'paymentMethod', 'paymentStatus', 'paymentUpdatedAt'
+             ])
+          && request.resource.data.checkoutState == 'published'
+          && request.resource.data.publishedBy == 'buyer'
+          && request.resource.data.publishedAt == request.time
+          && request.resource.data.read == false
+          && request.resource.data.paymentMethod == 'cash'
+          && request.resource.data.paymentStatus == 'pay_on_delivery'
+          && request.resource.data.paymentUpdatedAt == request.time;
         // The seller's own half: moving an order along, deciding a return, and asking for a rating.
         // They are separate on purpose — a delivered order is closed to everything except those, so
         // nothing can walk back out of "fulfilled" by accident.

@@ -95,7 +95,9 @@ export default function GuestLoginPrompt({
       await adoptGuestData({ guestUid, guestIdToken: guestToken, ...(orderKeys ? { orderKeys } : {}) })
     }
     if (sellerId && orderDocId) {
-      await attachOrderContact(sellerId, orderDocId, contact)
+      // A phone that reached here was just checked by a code (`verifyOtp`), so it is `proved`;
+      // an email is not a phone and carries no proof with it.
+      await attachOrderContact(sellerId, orderDocId, contact.phone ? { ...contact, proved: true } : contact)
     }
     trackEvent('signin_completed', { via, adopted: Boolean(guestUid && newUid && newUid !== guestUid) })
     setDoneVia(via)

@@ -26,7 +26,8 @@ import FloatingBag from './FloatingBag'
 import StoreProblem from './StoreProblem'
 import { createCheckoutOrder } from './createBuyerOrder.ts'
 import { ensureGuest, guestOrderFields, GuestError } from './guest'
-import PawapayCheckout, { type Stage } from './PawapayCheckout'
+import OrderSentCard from './OrderSentCard'
+import { publishCashOrder } from './orderCheckout'
 import { orderPriceNumber, orderQuantityNumber, type OrderLine } from './orderLines'
 import { consumePendingAction, requireSignIn } from './signInGate'
 import { haversineKm } from './geo'
@@ -408,7 +409,10 @@ const messageDeepLinkId = searchParams.get('messageId')
   const [orderDocId, setOrderDocId] = useState('')
   const [orderRef, setOrderRef] = useState('')
   const [placedQuantity, setPlacedQuantity] = useState('1')
-  const [payStage, setPayStage] = useState<Stage>('choice')
+  /** A draft is being written, or it is being shown to the shop ("Telling the shop…"). */
+  const [publishing, setPublishing] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [publishNote, setPublishNote] = useState('')
   const [messageProduct, setMessageProduct] = useState<Product | null>(null)
   /** One thread, one draft — product-keyed until the uid is known, so nothing is lost. */
   const draftUid = auth.currentUser?.uid ?? ''
@@ -743,6 +747,14 @@ const handleOrder = async () => {
     ...(orderVariant.size ? { size: orderVariant.size } : {}),
   }
 
+  // A draft that already exists is a *retry*: publish that one rather than writing a second.
+  if (orderDocId) {
+    await publishDraft(orderDocId)
+    return
+  }
+
+  setPublishing(true)
+  setSendError('')
   try {
     const { orderRef: orderDoc, orderId } = await createCheckoutOrder(sellerId, {
       buyerName: shownName.trim(),
@@ -766,16 +778,39 @@ const handleOrder = async () => {
     setOrderDocId(orderDoc.id)
     setOrderRef(orderId)
     setPlacedQuantity(String(qty))
+    setPublishing(false)
+    // Pay on delivery, sent at once: the shop sees the order the moment the buyer taps.
+    await publishDraft(orderDoc.id)
+  } catch (err) {
+    console.error('Order failed:', err)
+    setPublishing(false)
+    setSendError('We could not save the order. Check your connection and try again.')
+  }
+}
+
+/**
+ * Show the draft to the shop as a pay-on-delivery order. The draft is kept if this fails, so
+ * "Send order" again publishes the same order instead of writing a second one.
+ */
+const publishDraft = async (docId: string) => {
+  setPublishing(true)
+  setSendError('')
+  try {
+    const sent = await publishCashOrder(sellerId, docId)
+    setPublishNote(sent.published ? '' : 'This order was already sent.')
     setOrderSuccess(true)
-    setPayStage('choice')
-    showFeedback('Order ready — pay to send it.', 'success')
+    // The form is cleared; the card stays open on the acknowledgement.
     setBuyerName('')
     setQuantity('1')
     setDeliveryArea('')
     setMessage('')
+    handleOrderComplete()
   } catch (err) {
-    console.error('Order failed:', err)
-    showFeedback('Failed to place order. Try again.', 'error')
+    console.warn('Order publish failed:', err)
+    const why = String((err as { message?: string })?.message || '')
+    setSendError(why && why.length <= 200 ? why : 'We could not send the order to the shop just now. Try again.')
+  } finally {
+    setPublishing(false)
   }
 }
 
@@ -792,15 +827,16 @@ const handleOrderComplete = () => {
   })
 }
 
-/** Close the order sheet, but never while a prompt is live on the buyer's phone. */
+/** Close the order sheet — never while the draft is being shown to the shop. */
 const closeOrderSheet = () => {
-  if (payStage === 'waiting') return
+  if (publishing) return
   setOrderProduct(null)
   setOrderSuccess(false)
   setOrderDocId('')
   setOrderRef('')
   setPlacedQuantity('1')
-  setPayStage('choice')
+  setSendError('')
+  setPublishNote('')
 }
 
 /**
@@ -1230,38 +1266,15 @@ const handleSignupForAction = async (provider: any) => {
           style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
           <div className="rt-modal-box" style={{ background: '#1a1a1a', borderRadius: '16px', padding: '28px', width: '100%', maxWidth: '400px', border: '1px solid #222', textAlign: 'center' }}>
             {orderSuccess ? (
-              <div>
-                <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#12210d', border: `2px solid ${green}`, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: 24 }}>
-                  📦
-                </div>
-                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Send order</h3>
-                <p style={{ color: '#777', fontSize: 12, margin: '0 0 14px', textAlign: 'left' }}>
-                  {seller?.businessName || 'The seller'} is only told once the order is sent.
-                </p>
-                {orderDocId && (
-                  <PawapayCheckout
-                    sellerId={sellerId}
-                    sellerName={seller?.businessName || 'Seller'}
-                    items={[{
-                      productId: orderProduct.id,
-                      productName: orderProduct.name,
-                      productPrice: orderProduct.price,
-                      quantity: orderQuantityNumber(placedQuantity),
-                      ...(orderProduct.imageUrl ? { productImage: orderProduct.imageUrl } : {}),
-                      ...(orderVariant.color ? { color: orderVariant.color } : {}),
-                      ...(orderVariant.size ? { size: orderVariant.size } : {}),
-                    }]}
-                    orderDocId={orderDocId}
-                    orderRef={orderRef}
-                    onStageChange={setPayStage}
-                    onComplete={handleOrderComplete}
-                  />
-                )}
-                <button onClick={closeOrderSheet}
-                  style={{ width: '100%', marginTop: 14, padding: 12, background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 10, cursor: payStage === 'waiting' ? 'default' : 'pointer', fontSize: 14, fontWeight: 700 }}>
-                  {payStage === 'waiting' ? 'Waiting for your phone — keep this open' : 'Close'}
-                </button>
-              </div>
+              <OrderSentCard
+                orderRef={orderRef}
+                sellerId={sellerId}
+                orderDocId={orderDocId}
+                sellerName={seller?.businessName}
+                note={publishNote}
+                onClose={closeOrderSheet}
+                closeDisabled={publishing}
+              />
             ) : (
               <>
                 <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: '800', color: '#fff', textAlign: 'left' }}>
@@ -1284,9 +1297,15 @@ const handleSignupForAction = async (provider: any) => {
                   style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #333', marginBottom: '24px', boxSizing: 'border-box', fontSize: '14px', background: '#111', color: '#fff' }} />
                 <textarea placeholder="Write a message to the seller (optional)" value={message} onChange={e => setMessage(e.target.value)}
                   style={{ width: '100%', minHeight: '100px', padding: '12px', borderRadius: '8px', border: '1px solid #333', marginBottom: '24px', boxSizing: 'border-box', fontSize: '14px', background: '#111', color: '#fff', resize: 'vertical' }} />
+                {sendError && (
+                  <p role="alert" style={{ margin: '0 0 10px', padding: '9px 11px', borderRadius: 10, background: '#2a0d0d', border: '1px solid #f55', color: '#ffb3b3', fontSize: 12, lineHeight: 1.5, textAlign: 'left' }}>
+                    {sendError}
+                  </p>
+                )}
                 <button onClick={handleOrder}
-                  style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '15px', marginBottom: '12px' }}>
-                  Send order · UGX {(orderPriceNumber(orderProduct.price) * orderQuantityNumber(quantity)).toLocaleString('en-US')}
+                  disabled={publishing}
+                  style={{ width: '100%', padding: '14px', background: green, color: '#000', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: publishing ? 'wait' : 'pointer', opacity: publishing ? 0.7 : 1, fontSize: '15px', marginBottom: '12px' }}>
+                  {publishing ? 'Telling the shop…' : `Send order · UGX ${(orderPriceNumber(orderProduct.price) * orderQuantityNumber(quantity)).toLocaleString('en-US')}`}
                 </button>
                 <a href={`tel:+${seller.whatsapp}`}
                   style={{ display: 'block', width: '100%', padding: '14px', background: 'transparent', color: '#fff', border: '1px solid #333', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', fontSize: '15px', marginBottom: '12px', textAlign: 'center', textDecoration: 'none', boxSizing: 'border-box' }}>

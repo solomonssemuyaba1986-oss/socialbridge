@@ -3,7 +3,7 @@ import { auth } from './firebase'
 import { ensureGuest, guestOrderFields, GuestError } from './guest'
 import { createCheckoutOrder } from './createBuyerOrder'
 import { publishCashOrder } from './orderCheckout'
-import GuestLoginPrompt from './GuestLoginPrompt'
+import OrderSentCard from './OrderSentCard'
 import { orderPriceNumber, orderQuantityNumber, type OrderLine } from './orderLines'
 import { useDraft } from './useDraft'
 import { uploadImageToCloudinary } from './uploadImage'
@@ -66,8 +66,6 @@ export default function ProductActions({
   /** The draft order behind the acknowledgement — Firestore id for the server, `RT-…` for the buyer. */
   const [orderDocId, setOrderDocId] = useState('')
   const [orderRef, setOrderRef] = useState('')
-  /** The anonymous uid the order was placed under, so the popup can ask them to keep it. */
-  const [guestUid, setGuestUid] = useState('')
   /** A draft is being written, or it is being published to the shop. */
   const [placing, setPlacing] = useState(false)
   const [publishing, setPublishing] = useState(false)
@@ -114,7 +112,6 @@ export default function ProductActions({
     setOrderSuccess(false)
     setOrderDocId('')
     setOrderRef('')
-    setGuestUid('')
     setSendError('')
     setPublishNote('')
     onCloseOrder()
@@ -196,7 +193,6 @@ export default function ProductActions({
       })
       setOrderDocId(orderDoc.id)
       setOrderRef(orderId)
-      setGuestUid(user.isAnonymous ? user.uid : '')
       setPlacing(false)
       // Pay on delivery, sent at once: the shop sees the order the moment the buyer taps, and
       // nothing on this client waits for a payment rail it does not have.
@@ -328,33 +324,15 @@ export default function ProductActions({
           <div onClick={e => e.stopPropagation()}
             style={{ background: '#1a1a1a', borderRadius: '16px', padding: '28px', width: '100%', maxWidth: '400px', border: '1px solid #222', textAlign: 'center' }}>
             {orderSuccess ? (
-              <div>
-                <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#12210d', border: `2px solid ${green}`, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', fontSize: 24 }}>
-                  📦
-                </div>
-                <h3 style={{ color: '#fff', fontWeight: '800', fontSize: 18, margin: '0 0 4px', textAlign: 'left' }}>Order sent — the shop has it</h3>
-                <p style={{ color: '#888', fontSize: 13, margin: '0 0 6px', textAlign: 'left', lineHeight: 1.5 }}>
-                  {orderProduct.businessName || 'The seller'} has your order and will confirm it in your rachett chat.
-                  {' '}Pay cash when it arrives.
-                </p>
-                {orderRef && (
-                  <p style={{ color: green, fontWeight: 800, fontSize: 14, margin: '0 0 4px', textAlign: 'left', letterSpacing: 0.5 }}>{orderRef}</p>
-                )}
-                {publishNote && <p style={{ color: '#ffb020', fontSize: 12, margin: '0 0 4px', textAlign: 'left' }}>{publishNote}</p>}
-                {guestUid && (
-                  <GuestLoginPrompt
-                    guestUid={guestUid}
-                    sellerId={orderProduct.sellerId}
-                    orderDocId={orderDocId}
-                    orderKeys={orderDocId ? [`${orderProduct.sellerId}/${orderDocId}`] : []}
-                  />
-                )}
-                <button onClick={closeOrder}
-                  disabled={placing || publishing}
-                  style={{ width: '100%', marginTop: 14, padding: 12, background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 10, cursor: placing || publishing ? 'default' : 'pointer', fontSize: 14, fontWeight: 700 }}>
-                  Close
-                </button>
-              </div>
+              <OrderSentCard
+                orderRef={orderRef}
+                sellerId={orderProduct.sellerId}
+                orderDocId={orderDocId}
+                sellerName={orderProduct.businessName}
+                note={publishNote}
+                onClose={closeOrder}
+                closeDisabled={placing || publishing}
+              />
             ) : (
               <>
                 <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: '800', color: '#fff', textAlign: 'left' }}>
