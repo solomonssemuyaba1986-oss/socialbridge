@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useSellerOrders, type SellerOrder } from './useSellerOrders.ts'
 import { postOrderAcceptedMessage, postOrderDeclinedMessage, postOrderDeliveredMessage, postReviewRequestMessage } from './createBuyerOrder'
 import {
@@ -10,14 +10,15 @@ import {
   statusForDecline,
   type DeclineReason,
 } from './declineReasons'
-import { updateDoc, doc, deleteDoc, increment, serverTimestamp } from 'firebase/firestore'
+import { updateDoc, doc, increment, serverTimestamp } from 'firebase/firestore'
 import { db } from './firebase'
 import { trackEvent } from './analytics'
-import ConfirmDialog from './ConfirmDialog'
 import Sidebar from './Sidebar'
 import SellerTabs from './SellerTabs'
-import { variantLabel } from './productSheetUtils'
 import { lineVariantWords, orderLinesOf, orderLinesTotal } from './orderLines'
+import { ColourChips } from './ColourDot'
+import OrderPhotoViewer from './OrderPhotoViewer'
+import { orderPhotoUrls } from './orderPhotos'
 import { paymentBadge, paymentSummary, paidCount } from './orderPayment'
 import {
   MAX_RETURN_NOTE,
@@ -133,11 +134,19 @@ function returnActions(state: string | undefined): { state: SellerReturnState; l
 
 function OrderHistory() {
   const navigate = useNavigate()
+  /**
+   * 📦 The Inbox's own door: an order tapped there arrives as `/orders?order=<doc id>`, the same
+   * page the list already is — the one with **Accept**, **Decline** and **Out of stock** on it.
+   */
+  const [searchParams] = useSearchParams()
   const { orders, loading, userId } = useSellerOrders()
   /** The phone's five shelves, New first because that is the work (`OrderTab.fresh`). */
   const [filter, setFilter] = useState<OrderTabKey>('new')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<SellerOrder | null>(null)
+  /** The order whose photos are open — a picture tapped on a card, or on the opened order. */
+  const [photosOf, setPhotosOf] = useState<{ order: SellerOrder; index: number } | null>(null)
+  /** The order the scroll-into-view has already been done for — a ref, so it never re-renders. */
+  const scrolledFor = useRef('')
   /** What the seller has typed under each return, keyed by order id — one box per return. */
   const [returnNotes, setReturnNotes] = useState<Record<string, string>>({})
   /** A refusal without a reason is a wall, so the words are checked before the write. */
@@ -161,6 +170,29 @@ function OrderHistory() {
   const [declineProblem, setDeclineProblem] = useState('')
   const [declineBusy, setDeclineBusy] = useState(false)
   const now = useNow()
+
+  /**
+   * 📦 The Inbox's own door: `/orders?order=<doc id>`.
+   *
+   * The order is read straight off the URL rather than copied into state, so it is already on the
+   * right shelf (`orderTab`) and already open — Accept / Decline / Out of stock one tap away — the
+   * moment the list has loaded. Any tap of the seller's own (a chip, a card) lets the ordinary
+   * state take over again.
+   */
+  const deepLinkId = searchParams.get('order') || ''
+  const deepLinked = deepLinkId ? orders.find(o => o.id === deepLinkId) || null : null
+  const activeFilter: OrderTabKey = deepLinked ? orderTab(deepLinked) : filter
+  const activeSelectedId = deepLinked ? deepLinked.id : selectedId
+  const dropDeepLink = () => { if (deepLinkId) navigate('/orders', { replace: true }) }
+
+  /** Bring the order the seller came from the Inbox for into view — once, and only the DOM. */
+  useEffect(() => {
+    if (!deepLinked || scrolledFor.current === deepLinked.id) return
+    const el = document.getElementById(`order-${deepLinked.id}`)
+    if (!el) return
+    scrolledFor.current = deepLinked.id
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [deepLinked])
 
   /**
    * The seller's own half of one order move: the status, the reason when there is one, and whatever
@@ -278,28 +310,6 @@ function OrderHistory() {
     } finally {
       setAcceptBusy('')
     }
-  }
-
-  /**
-   * ⇢ **Dispatch** — the handover, and on a cash order the money.
-   *
-   * The phone's Dispatch opens the delivery page (code, cash, done); the web's is the same one
-   * write. It used to be a bare `fulfilled`, which left a delivered cash order with no record of
-   * *when* it arrived or *how much* was collected — `cashCollectedAmount` was parsed and never
-   * written. Now the same write carries the delivery moment, and for cash on delivery the collection
-   * too, so the record matches what happened at the door.
-   *
-   * `updateOrderStatus` still does the rest: the `salesCount` bump and the ✅ bubble that asks the
-   * buyer for a rating.
-   */
-  const dispatchOrder = (order: SellerOrder) => {
-    const cash = isCodOrder(order)
-    const at = Date.now()
-    const total = orderLinesTotal(orderLinesOf(order))
-    void updateOrderStatus(order.id, 'fulfilled', undefined, {
-      deliveredAt: at,
-      ...(cash ? { cashCollectedAt: at, cashCollectedAmount: total } : {}),
-    })
   }
 
   /**
@@ -434,27 +444,14 @@ function OrderHistory() {
     }
   }
 
-  const handleDeleteOrder = async () => {
-    if (!userId || !deleteTarget) return
-    try {
-      await deleteDoc(doc(db, 'sellers', userId, 'orders', deleteTarget.id))
-      trackEvent('order_deleted', { orderId: deleteTarget.id, status: deleteTarget.status })
-    } catch (err) {
-      console.error('Delete order failed:', err)
-      alert('Could not delete this order. Try again.')
-    } finally {
-      setDeleteTarget(null)
-    }
-  }
-
   // One walk for the chips and the list they sit above: `tabCounts` files every order exactly
   // once, and `orderTab` is the same arithmetic the phone's card uses — so the number on "New" can
   // never disagree with the orders underneath it, and an order the phone accepted (or sent out)
   // is waiting here rather than missing.
   const counts = tabCounts(orders)
-  const filtered = orders.filter(o => orderTab(o) === filter)
+  const filtered = orders.filter(o => orderTab(o) === activeFilter)
 
-  const selected = filtered.find(o => o.id === selectedId) ?? null
+  const selected = filtered.find(o => o.id === activeSelectedId) ?? null
   // A paid order is counted out loud, because that is the number this page is opened for.
   const paidAlreadyCount = paidCount(orders)
 
@@ -503,17 +500,17 @@ function OrderHistory() {
             👤 My orders
           </button>
           {SHOWN_ORDER_TABS.map(f => (
-            <button key={f.key} onClick={() => { setFilter(f.key); setSelectedId(null) }}
+            <button key={f.key} onClick={() => { dropDeepLink(); setFilter(f.key); setSelectedId(null) }}
               style={{
                 padding: '8px 16px', borderRadius: '20px', whiteSpace: 'nowrap',
-                border: `1px solid ${filter === f.key ? green : '#333'}`,
-                background: filter === f.key ? green : 'transparent',
-                color: filter === f.key ? '#000' : '#aaa',
-                fontWeight: filter === f.key ? '700' : '500', cursor: 'pointer', fontSize: '13px',
+                border: `1px solid ${activeFilter === f.key ? green : '#333'}`,
+                background: activeFilter === f.key ? green : 'transparent',
+                color: activeFilter === f.key ? '#000' : '#aaa',
+                fontWeight: activeFilter === f.key ? '700' : '500', cursor: 'pointer', fontSize: '13px',
               }}>
               {f.label}
               {counts[f.key] > 0 && (
-                <span style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 20, height: 20, padding: '0 6px', borderRadius: 999, background: filter === f.key ? '#000' : '#333', color: filter === f.key ? green : '#fff', fontSize: 11, fontWeight: 700 }}>
+                <span style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 20, height: 20, padding: '0 6px', borderRadius: 999, background: activeFilter === f.key ? '#000' : '#333', color: activeFilter === f.key ? green : '#fff', fontSize: 11, fontWeight: 700 }}>
                   {counts[f.key]}
                 </span>
               )}
@@ -526,16 +523,20 @@ function OrderHistory() {
             <div style={{ textAlign: 'center', padding: '80px 20px', background: '#1a1a1a', borderRadius: '12px', border: '1px dashed #333' }}>
               {/* Each shelf is a different promise, so each gets the phone's own sentence: "no
                   orders" on the Cancelled tab would be a small lie. */}
-              <p style={{ color: '#666', fontSize: '15px', lineHeight: 1.6, margin: 0 }}>{ORDER_TAB_EMPTY[filter]}</p>
+              <p style={{ color: '#666', fontSize: '15px', lineHeight: 1.6, margin: 0 }}>{ORDER_TAB_EMPTY[activeFilter]}</p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {filtered.map(o => {
                 const st = ticket(o)
-                const isSelected = selectedId === o.id
+                const isSelected = activeSelectedId === o.id
                 const pm = platformMeta(o.sourcePlatform)
                 const lines = orderLinesOf(o)
                 const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0) || Number(o.quantity) || 1
+                /** A one-product order: what was bought, how many, in which colour and size. */
+                const single = lines.length === 1 ? lines[0] : null
+                /** The photos this order carries — the card's thumbnail, and the strip once it opens. */
+                const photos = orderPhotoUrls(o)
                 // What the money says about this order — empty unless it is actually in.
                 const payLine = paymentSummary(o)
                 // …and what it says when it is not: on its way, failed, or cash at the door.
@@ -548,10 +549,13 @@ function OrderHistory() {
                   : null
                 const actions = o.status === 'fulfilled' ? returnActions(o.returnState) : []
                 return (
-                  <div key={o.id}>
+                  <div key={o.id} id={`order-${o.id}`}>
                     <div
                       onClick={() => {
+                        // Opening or closing a card is the seller's own move: the Inbox's deep
+                        // link (if there was one) stops steering the shelf from here on.
                         const opening = !isSelected
+                        dropDeepLink()
                         setSelectedId(opening ? o.id : null)
                         if (opening) trackEvent('order_viewed', { orderId: o.id, status: o.status })
                       }}
@@ -563,6 +567,26 @@ function OrderHistory() {
                         cursor: 'pointer',
                       }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        {/* 📷 The picture is its own button: the card opens the order, the photo opens
+                            the photos. Stopping the tap here is what lets both live on one card. */}
+                        <button
+                          type="button"
+                          onClick={event => { event.stopPropagation(); setPhotosOf({ order: o, index: 0 }) }}
+                          aria-label={`Photos of ${single?.productName || o.productName}`}
+                          title={photos.length > 1 ? `${photos.length} photos — tap to view` : 'Tap to view'}
+                          style={{ position: 'relative', flexShrink: 0, width: 72, height: 72, padding: 0, marginRight: 12, borderRadius: 12, overflow: 'hidden', border: '1px solid #2a2a2a', background: '#0f0f0f', cursor: 'zoom-in' }}>
+                          {photos[0] ? (
+                            <img src={photos[0]} alt={single?.productName || o.productName} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                          ) : (
+                            <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', fontSize: 26 }}>📦</span>
+                          )}
+                          {photos.length > 1 && (
+                            <span style={{ position: 'absolute', right: 4, bottom: 4, background: 'rgba(0,0,0,0.75)', color: '#fff', fontSize: 10, fontWeight: 800, borderRadius: 999, padding: '1px 6px' }}>
+                              {photos.length}
+                            </span>
+                          )}
+                        </button>
+
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <p style={{ margin: '0 0 4px', fontWeight: '700', fontSize: '15px' }}>{o.buyerName}</p>
                           {(o.buyerPhone || o.buyerEmail) && (
@@ -572,11 +596,33 @@ function OrderHistory() {
                               {o.buyerEmail ? `✉️ ${o.buyerEmail}` : ''}
                             </p>
                           )}
-                          <p style={{ margin: 0, color: '#888', fontSize: '13px' }}>
-                            {lines.length > 1 ? `${lines.length} items · ${itemCount} units` : `${o.productName} × ${o.quantity}`}
-                            {lines.length === 1 && lineVariantWords(lines[0]) && <span style={{ color: '#ddd', fontWeight: 700 }}> · {lineVariantWords(lines[0])}</span>}
-                            {lines.length === 1 && !lineVariantWords(lines[0]) && variantLabel(o.color, o.size) && <span style={{ color: '#ddd', fontWeight: 700 }}> · {variantLabel(o.color, o.size)}</span>}
-                          </p>
+                          {lines.length > 1 ? (
+                            <>
+                              <p style={{ margin: 0, color: '#888', fontSize: '13px' }}>
+                                {lines.length} items · {itemCount} units
+                              </p>
+                              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                {lines.map((line, index) => (
+                                  <div key={`${line.productId || line.productName}-${index}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                                    <span style={{ color: '#ccc', fontSize: 12, fontWeight: 700 }}>{line.quantity} × {line.productName}</span>
+                                    <ColourChips color={line.color} size={line.size} />
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <p style={{ margin: 0, color: '#ddd', fontSize: '13px', fontWeight: 700 }}>
+                                {single?.productName || o.productName}
+                                <span style={{ color: green, fontWeight: 800 }}> × {single?.quantity ?? (Number(o.quantity) || 1)}</span>
+                              </p>
+                              {/* 🎨 The circle a buyer picked in the details sheet, with its own name
+                                  beside it — a blue dot and the word "Blue", never the word alone. */}
+                              <div style={{ marginTop: 6 }}>
+                                <ColourChips color={single?.color || o.color} size={single?.size || o.size} />
+                              </div>
+                            </>
+                          )}
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '22px', height: '22px', borderRadius: '999px', background: '#111', border: '1px solid #222', fontSize: '14px' }}>
                               {pm.icon}
@@ -590,7 +636,7 @@ function OrderHistory() {
                           {isCodOrder(o) && (
                             <div style={{ marginBottom: '6px' }}>
                               <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: 'rgba(34,211,238,0.14)', border: '1px solid rgba(34,211,238,0.55)', color: COD_CYAN, fontSize: '10px', fontWeight: '800', letterSpacing: '0.2px' }}>
-                                💵 CASH ON DELIVERY
+                                💵 COD
                               </span>
                             </div>
                           )}
@@ -640,16 +686,33 @@ function OrderHistory() {
                         {o.paymentNote && (
                           <p style={{ margin: '0 0 4px', color: '#ffb020', fontSize: '12px' }}>{o.paymentNote}</p>
                         )}
-                        <p style={{ margin: '0 0 16px', color: '#555', fontSize: '12px' }}>Placed {formatDate(o.createdAt)}</p>
+                        {/* 📷 The photos the order carries, one tap from full size — the opened order
+                            is the second place they live, beside the card's own thumbnail. */}
+                        {photos.length > 0 && (
+                          <div style={{ display: 'flex', gap: 6, margin: '0 0 12px', overflowX: 'auto', paddingBottom: 2 }}>
+                            {photos.map((url, index) => (
+                              <button
+                                key={`${url}-${index}`}
+                                type="button"
+                                onClick={event => { event.stopPropagation(); setPhotosOf({ order: o, index }) }}
+                                aria-label={`Photo ${index + 1} of this order`}
+                                style={{ padding: 0, border: '1px solid #2a2a2a', borderRadius: 8, background: '#000', cursor: 'zoom-in', flexShrink: 0, lineHeight: 0 }}
+                              >
+                                <img src={url} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6, display: 'block' }} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <p style={{ margin: '0 0 12px', color: '#555', fontSize: '12px' }}>Placed {formatDate(o.createdAt)}</p>
 
-                        {/* The phone's card, word for word: on a new order, **Accept** and
-                            **Decline** — and a cash order gets a third, **Dispatch**, which is the
-                            door itself (the phone's Dispatch opens the delivery page; on the web
-                            that page is one write, `fulfilled` plus the delivery and cash facts).
-                            Decline now asks **why** before it writes: a refusal without a reason is
-                            a wall, and that reason is both shown on the buyer's order and posted
-                            into their thread. Out of stock opens the same sheet with its chip
-                            already chosen, because "the shelf was empty" is its own word. */}
+                        {/* What a shop may do about one order, and nothing else: **Accept**,
+                            **Decline** and **Out of stock**. Dispatch is the phone's (it belongs to a
+                            delivery partner this web has no way to talk to yet) and an order is
+                            never deleted — a buyer's record of it is not the shop's to erase.
+                            Decline asks **why** before it writes: a refusal without a reason is a
+                            wall, and that reason is both shown on the buyer's order and posted into
+                            their thread. Out of stock opens the same sheet with its chip already
+                            chosen, because "the shelf was empty" is its own word. */}
                         {declineTarget?.id === o.id ? (
                           <div style={{ background: '#1a1010', border: '1px solid #4a1d1d', borderRadius: 10, padding: 12, marginBottom: 8 }}>
                             <p style={{ margin: '0 0 8px', color: '#ffb3b3', fontSize: 13, fontWeight: 800 }}>
@@ -717,12 +780,6 @@ function OrderHistory() {
                                 {acceptBusy === o.id ? 'Accepting…' : '✓ Accept'}
                               </button>
                             ) : null}
-                            {isCodOrder(o) && (
-                              <button onClick={() => dispatchOrder(o)}
-                                style={{ flex: '1 1 30%', padding: '10px', background: COD_CYAN, color: '#000', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>
-                                ⇢ Dispatch
-                              </button>
-                            )}
                             <button onClick={() => openDecline(o)}
                               style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
                               ✕ Decline
@@ -795,10 +852,6 @@ function OrderHistory() {
                           </div>
                         )}
 
-                        <button onClick={() => setDeleteTarget(o)}
-                          style={{ width: '100%', padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600', marginTop: '8px' }}>
-                          🗑️ Delete order
-                        </button>
                       </div>
                     )}
                   </div>
@@ -809,15 +862,17 @@ function OrderHistory() {
         </div>
       </div>
 
-      <ConfirmDialog
-        open={!!deleteTarget}
-        title="Delete this order?"
-        message="This permanently removes the order. You can't undo this."
-        confirmLabel="Delete"
-        cancelLabel="Keep order"
-        onConfirm={handleDeleteOrder}
-        onClose={() => setDeleteTarget(null)}
-      />
+      {/* 📷 The order's photos, read large — the picture on a card is a button, and this is what
+          it opens: the photos the order carries, then the product's others, beside the buyer, the
+          quantity, the colour and size, and the price. */}
+      {photosOf && (
+        <OrderPhotoViewer
+          order={photosOf.order}
+          sellerId={userId}
+          initial={photosOf.index}
+          onClose={() => setPhotosOf(null)}
+        />
+      )}
     </div>
   )
 }

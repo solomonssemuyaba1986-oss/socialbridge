@@ -5,6 +5,9 @@ import { db, auth } from './firebase'
 import { useSellerMessages, isUnreadMessage, type SellerMessage } from './useSellerMessages'
 import { useSellerConversations, type SellerConversation } from './useSellerConversations'
 import { useBuyerConversations, type BuyerConversation } from './useBuyerConversations'
+import { useSellerOrders, type SellerOrder } from './useSellerOrders'
+import { useBuyerOrders, type BuyerOrder } from './useBuyerOrders'
+import { buyerOrderLine, isSellerOrderUnread, sellerOrderLine } from './orderInbox'
 import { useBuyerName } from './useBuyerName'
 import NameStrip from './NameStrip'
 import { nameLabel } from './buyerName'
@@ -30,6 +33,28 @@ function formatTime(createdAt: { toDate?: () => Date } | null | undefined): stri
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   }
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+/**
+ * Firestore Timestamp / Date / number → ms. An order row sorts beside the threads by this, so it
+ * cannot read `NaN` when the field is missing (an order written before `createdAt` existed).
+ */
+function whenMs(value: unknown): number {
+  if (value && typeof value === 'object' && typeof (value as { toDate?: () => Date }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().getTime()
+  }
+  if (value instanceof Date) return value.getTime()
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+/** "Today 14:32" or "Dec 22 · 14:32" — the date an order was placed, beside its line. */
+function formatWhen(value: unknown): string {
+  const ms = whenMs(value)
+  if (!ms) return ''
+  const d = new Date(ms)
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === new Date().toDateString()) return `Today ${time}`
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`
 }
 
 function platformMeta(platform?: string) {
@@ -68,11 +93,15 @@ type Thread = {
   platformIcon?: string
   platformLabel?: string
   guestPhone?: string
-  kind: 'buyer' | 'seller' | 'guest'
+  kind: 'buyer' | 'seller' | 'guest' | 'sellerOrder' | 'buyerOrder'
   buyerConvo?: BuyerConversation
   sellerConvo?: SellerConversation
   guest?: SellerMessage
   guestMessages?: SellerMessage[]
+  /** 📦 An order for this shop — "{name} placed an order.", live off `useSellerOrders`. */
+  sellerOrder?: SellerOrder
+  /** 🧾 One of my own orders — "You placed an order.", live off `useBuyerOrders`. */
+  buyerOrder?: BuyerOrder
   /** A draft with no thread yet — this row is the reminder, not a conversation. */
   draft?: DraftMeta
 }
@@ -95,6 +124,9 @@ function Inbox() {
   const { messages, unreadCount: unreadMessages, loading: messagesLoading } = useSellerMessages()
   const { conversations: sellerConversations, unreadCount: unreadSellerConversations, loading: conversationsLoading } = useSellerConversations()
   const { conversations: buyerConversations, unreadCount: unreadBuyerConversations, loading: buyerConversationsLoading } = useBuyerConversations()
+  /** 📦 Both halves of the order story: this shop's orders, and the ones I placed as a buyer. */
+  const { orders: sellerOrders } = useSellerOrders()
+  const { orders: buyerOrders } = useBuyerOrders()
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   /** What sellers call this person — asked once, here, where a name is about to be seen. */
   const buyerName = useBuyerName()
@@ -106,6 +138,8 @@ function Inbox() {
   const [logoMap, setLogoMap] = useState<Record<string, string>>({})
   /** sellerId -> store link, so an old draft with no slug recorded can still be opened. */
   const [slugMap, setSlugMap] = useState<Record<string, string>>({})
+  /** sellerId -> shop name, so a buyer's own order row can say whose order it is. */
+  const [shopNames, setShopNames] = useState<Record<string, string>>({})
   /** The draft open in the resume sheet — product, words, one tap from Send. */
   const [resumeTarget, setResumeTarget] = useState<DraftMeta | null>(null)
   const { isSeller, pendingOrdersCount } = useSellerLive()
@@ -139,6 +173,37 @@ function Inbox() {
     }
     fetchLogos()
   }, [buyerConversations, sellerConversations, openDrafts])
+
+  /**
+   * The shops my own orders came from — read once each, only to put the shop's name on its order
+   * row. A shop with no name yet simply reads "Your order"; nothing is invented.
+   */
+  const buyerOrderShopIds = useMemo(
+    () => [...new Set(buyerOrders.map(o => o.sellerId).filter(Boolean))],
+    [buyerOrders],
+  )
+
+  useEffect(() => {
+    const missing = buyerOrderShopIds.filter(id => !(id in shopNames))
+    if (missing.length === 0) return
+    let cancelled = false
+    void (async () => {
+      const found: Record<string, string> = {}
+      await Promise.all(missing.map(async id => {
+        try {
+          const snap = await getDoc(doc(db, 'sellers', id))
+          if (snap.exists()) {
+            const name = String(snap.data().name || '').trim()
+            if (name) found[id] = name
+          }
+        } catch (err) {
+          console.warn('Inbox: could not read the shop name', id, err)
+        }
+      }))
+      if (!cancelled && Object.keys(found).length > 0) setShopNames(prev => ({ ...prev, ...found }))
+    })()
+    return () => { cancelled = true }
+  }, [buyerOrderShopIds, shopNames])
 
   const threads: Thread[] = useMemo(() => {
     const list: Thread[] = []
@@ -214,6 +279,46 @@ function Inbox() {
       })
     })
     /**
+     * 📦 Orders are rows here too.
+     *
+     * The seller reads "{name} placed an order." — and the moment the shop answers anywhere (this
+     * Inbox, the Orders page, the phone) the line becomes "You accepted this order." by itself,
+     * because it is derived from the order the listener already holds rather than posted as a
+     * notification. The buyer reads their own half: "You placed an order."
+     */
+    sellerOrders.forEach(o => {
+      const unread = isSellerOrderUnread(o)
+      list.push({
+        key: `order-${o.id}`,
+        name: o.buyerName || 'Buyer',
+        avatarText: '📦',
+        preview: sellerOrderLine(o),
+        timeValue: whenMs(o.createdAt),
+        timeLabel: formatWhen(o.createdAt),
+        unread,
+        unreadCount: unread ? 1 : 0,
+        kind: 'sellerOrder',
+        sellerOrder: o,
+      })
+    })
+    buyerOrders.forEach(o => {
+      const shop = shopNames[o.sellerId] || 'Your order'
+      list.push({
+        key: `my-order-${o.sellerId}-${o.id}`,
+        name: shop,
+        avatarText: shop.charAt(0).toUpperCase(),
+        avatarUrl: logoMap[o.sellerId],
+        preview: buyerOrderLine(o),
+        timeValue: whenMs(o.createdAt),
+        timeLabel: formatWhen(o.createdAt),
+        // A buyer's own order is not news to them: it is their receipt, and never a badge.
+        unread: false,
+        unreadCount: 0,
+        kind: 'buyerOrder',
+        buyerOrder: o,
+      })
+    })
+    /**
      * Drafts with no thread yet. This is the whole point: you tapped Message,
      * wrote something, life happened — so it waits here, one tap from Send, and
      * the seller still knows nothing about it.
@@ -266,9 +371,11 @@ function Inbox() {
       )
     }
     return list
-  }, [buyerConversations, sellerConversations, messages, logoMap, openDrafts])
+  }, [buyerConversations, sellerConversations, messages, logoMap, openDrafts, sellerOrders, buyerOrders, shopNames])
 
-  const totalUnread = unreadMessages + unreadSellerConversations + unreadBuyerConversations
+  /** 📦 An order nobody has answered yet is unread here, exactly as the 📦 Orders badge counts it. */
+  const unreadOrders = threads.filter(t => t.kind === 'sellerOrder' && t.unread).length
+  const totalUnread = unreadMessages + unreadSellerConversations + unreadBuyerConversations + unreadOrders
   const loading = messagesLoading || conversationsLoading || buyerConversationsLoading
   /**
    * The skeleton is for the first visit in this session only. Afterwards the shell
@@ -304,8 +411,8 @@ function Inbox() {
     ? threads.filter(t => {
         const name = (t.name || '').toLowerCase()
         const preview = (t.preview || '').toLowerCase()
-        const product = (t.guest?.productName || t.draft?.productName || '').toLowerCase()
-        const rawPhone = (t.guest?.senderPhone || '').replace(/[^\d+]/g, '')
+        const product = (t.guest?.productName || t.draft?.productName || t.sellerOrder?.productName || t.buyerOrder?.productName || '').toLowerCase()
+        const rawPhone = (t.guest?.senderPhone || t.sellerOrder?.buyerPhone || '').replace(/[^\d+]/g, '')
         return name.includes(q)
           || preview.includes(q)
           || product.includes(q)
@@ -316,6 +423,21 @@ function Inbox() {
   const selected = threads.find(t => t.key === selectedKey) || null
 
   const openChat = (key: string) => {
+    /**
+     * 📦 An order row is not a chat. The seller goes straight to the order on the Orders page —
+     * the same page, filtered to its shelf and already open, with Accept / Decline / Out of stock
+     * on it — and the buyer to the receipt for the order they placed.
+     */
+    const tapped = threads.find(x => x.key === key)
+    if (tapped?.kind === 'sellerOrder' && tapped.sellerOrder) {
+      navigate(`/orders?order=${encodeURIComponent(tapped.sellerOrder.id)}`)
+      return
+    }
+    if (tapped?.kind === 'buyerOrder' && tapped.buyerOrder) {
+      navigate(`/my-orders/${tapped.buyerOrder.sellerId}/${tapped.buyerOrder.id}`)
+      return
+    }
+
     const closing = selectedKey === key
     setSelectedKey(prev => (prev === key ? null : key))
     if (closing) return
