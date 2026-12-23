@@ -60,6 +60,18 @@ function ticket(order: SellerOrder): { text: string; color: string; bg: string }
 const COD_CYAN = '#22d3ee'
 
 /**
+ * The three fields a return answer writes, stamped with the moment it was given.
+ *
+ * Module scope on purpose: `Date.now()` is impure, so it may not be called from the component's
+ * own scope (`react-hooks/purity`) — and a decision wants the real clock at the moment the seller
+ * tapped, not whatever the last render happened to see (the same reason `Inbox.tsx` hoists
+ * `draftAgeMinutes`).
+ */
+function returnPatch(state: SellerReturnState, note: string): Record<string, unknown> {
+  return { ...sellerReturnPatch(state, Date.now(), note) }
+}
+
+/**
  * Cash at the door — the phone's `SellerOrder.payOnDelivery`.
  *
  * `pay_on_delivery` is what the cash checkout writes to `paymentStatus` (see
@@ -432,7 +444,7 @@ function OrderHistory() {
     setReturnBusy(true)
     setReturnProblem(null)
     try {
-      const patch: Record<string, unknown> = { ...sellerReturnPatch(state, Date.now(), note) }
+      const patch: Record<string, unknown> = returnPatch(state, note)
       await updateDoc(doc(db, 'sellers', userId, 'orders', order.id), patch)
       trackEvent('return_decided', { orderId: order.orderId || order.id, state, hasNote: note.trim() !== '' })
       setReturnNotes(prev => ({ ...prev, [order.id]: '' }))
