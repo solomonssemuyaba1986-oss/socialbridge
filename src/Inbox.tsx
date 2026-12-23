@@ -189,18 +189,23 @@ function Inbox() {
     let cancelled = false
     void (async () => {
       const found: Record<string, string> = {}
+      const foundLogos: Record<string, string> = {}
       await Promise.all(missing.map(async id => {
         try {
           const snap = await getDoc(doc(db, 'sellers', id))
           if (snap.exists()) {
-            const name = String(snap.data().name || '').trim()
+            const data = snap.data()
+            const name = String(data.name || '').trim()
             if (name) found[id] = name
+            if (typeof data.logoUrl === 'string' && data.logoUrl) foundLogos[id] = data.logoUrl
           }
         } catch (err) {
           console.warn('Inbox: could not read the shop name', id, err)
         }
       }))
-      if (!cancelled && Object.keys(found).length > 0) setShopNames(prev => ({ ...prev, ...found }))
+      if (cancelled) return
+      if (Object.keys(found).length > 0) setShopNames(prev => ({ ...prev, ...found }))
+      if (Object.keys(foundLogos).length > 0) setLogoMap(prev => ({ ...prev, ...foundLogos }))
     })()
     return () => { cancelled = true }
   }, [buyerOrderShopIds, shopNames])
