@@ -19,6 +19,7 @@ import { lineVariantWords, orderLinesOf, orderLinesTotal } from './orderLines'
 import { ColourChips } from './ColourDot'
 import OrderPhotoViewer from './OrderPhotoViewer'
 import { orderPhotoUrls } from './orderPhotos'
+import { ensureConversation } from './useConversation'
 import { paymentBadge, paymentSummary, paidCount } from './orderPayment'
 import {
   MAX_RETURN_NOTE,
@@ -33,7 +34,7 @@ import {
 import { useNow } from './useNow'
 // The shelves are the phone's own (`lib/utils/order_tab.dart`), so the two apps cannot disagree
 // about what "New" means — or about where an order the phone accepted is supposed to appear.
-import { ORDER_TAB_EMPTY, SHOWN_ORDER_TABS, orderBadge, orderTab, tabCounts, type OrderTabKey } from './orderTabs'
+import { ORDER_TAB_EMPTY, SHOWN_ORDER_TABS, orderBadge, shownTab, shownTabCounts, type OrderTabKey } from './orderTabs'
 
 const green = '#adff2f'
 
@@ -69,6 +70,17 @@ const COD_CYAN = '#22d3ee'
  */
 function returnPatch(state: SellerReturnState, note: string): Record<string, unknown> {
   return { ...sellerReturnPatch(state, Date.now(), note) }
+}
+
+/**
+ * A phone number as a `tel:` link wants it — the digits, with the buyer's own `+` kept.
+ *
+ * Returns `''` for nothing ringable (no number, or letters only), so a To-deliver card with no
+ * number says "no number on this order" rather than offering a link that dials nothing.
+ */
+function telHref(phone?: string): string {
+  const digits = String(phone || '').replace(/[^\d+]/g, '')
+  return digits ? `tel:${digits}` : ''
 }
 
 /**
@@ -171,6 +183,10 @@ function OrderHistory() {
    * writes, and a second tap in between would post the sentence twice.
    */
   const [acceptBusy, setAcceptBusy] = useState('')
+  /** 💬 The order whose **Message** is opening the thread — a second tap must not open two. */
+  const [messageBusy, setMessageBusy] = useState('')
+  /** ✓ The order being marked delivered from the To-deliver shelf — one tap, one write. */
+  const [deliverBusy, setDeliverBusy] = useState('')
   /**
    * ✕ The decline sheet: which order, the chip the shop chose, and the sentence it added. A decline
    * without a reason is a wall, so the reason is picked (and, for "Something else", typed) before
@@ -193,7 +209,7 @@ function OrderHistory() {
    */
   const deepLinkId = searchParams.get('order') || ''
   const deepLinked = deepLinkId ? orders.find(o => o.id === deepLinkId) || null : null
-  const activeFilter: OrderTabKey = deepLinked ? orderTab(deepLinked) : filter
+  const activeFilter: OrderTabKey = deepLinked ? shownTab(deepLinked) : filter
   const activeSelectedId = deepLinked ? deepLinked.id : selectedId
   const dropDeepLink = () => { if (deepLinkId) navigate('/orders', { replace: true }) }
 
@@ -321,6 +337,60 @@ function OrderHistory() {
       }
     } finally {
       setAcceptBusy('')
+    }
+  }
+
+  /**
+   * ✓ **Delivered** — the last move of a To-deliver order: the parcel is in the buyer's hands.
+   *
+   * `updateOrderStatus` writes `fulfilled` — the one word both apps mean by delivered, and the
+   * only one `firestore.rules` lets a shop move an accepted order to — and posts the delivered
+   * bubble into the thread, which is where the buyer is asked for the stars. One write, so a
+   * double tap cannot deliver twice (`deliverBusy` holds the button, and the seller's rules make
+   * `fulfilled` a closed door: nothing may move it back out).
+   */
+  const deliverOrder = async (order: SellerOrder) => {
+    if (!userId || deliverBusy) return
+    setDeliverBusy(order.id)
+    try {
+      const moved = await updateOrderStatus(order.id, 'fulfilled')
+      if (!moved) alert('That did not go through. Check your connection and try again.')
+    } finally {
+      setDeliverBusy('')
+    }
+  }
+
+  /**
+   * 💬 **Message** — the To-deliver card's door into the thread that order already lives in.
+   *
+   * An order is not a conversation, so it is not a row in the Inbox: `createOrderConversation`
+   * posted the order as a bubble **inside** the shop↔buyer thread, and this opens that same thread
+   * (`/inbox?chat=<conversation id>`, which `Inbox` selects on arrival). When the pair has never
+   * spoken — an order published before threads existed, or a buyer who never opened a chat — the
+   * header is made first (`ensureConversation`), with no message and no unread mark: the first
+   * words are the seller's own. A buyer who ordered without an account has nobody to write to, and
+   * is told so plainly rather than dropped into a chat with themselves.
+   */
+  const messageBuyer = async (order: SellerOrder) => {
+    if (!userId || messageBusy) return
+    if (!order.buyerUid) {
+      alert('This buyer ordered without an account, so there is no chat to open. Ring them instead.')
+      return
+    }
+    setMessageBusy(order.id)
+    try {
+      const conversationId = await ensureConversation(userId, order.buyerUid, { buyerName: order.buyerName })
+      if (!conversationId) {
+        alert('There is nobody on this order to write to.')
+        return
+      }
+      trackEvent('order_message_opened', { orderId: order.orderId || order.id, productId: order.productId })
+      navigate(`/inbox?chat=${encodeURIComponent(conversationId)}`)
+    } catch (err) {
+      console.error('Could not open the buyer’s thread:', err)
+      alert('That chat could not be opened. Check your connection and try again.')
+    } finally {
+      setMessageBusy('')
     }
   }
 
@@ -456,12 +526,13 @@ function OrderHistory() {
     }
   }
 
-  // One walk for the chips and the list they sit above: `tabCounts` files every order exactly
-  // once, and `orderTab` is the same arithmetic the phone's card uses — so the number on "New" can
-  // never disagree with the orders underneath it, and an order the phone accepted (or sent out)
-  // is waiting here rather than missing.
-  const counts = tabCounts(orders)
-  const filtered = orders.filter(o => orderTab(o) === activeFilter)
+  // One walk for the chips and the list they sit above: `shownTabCounts` files every order exactly
+  // once, on a chip this page actually draws (`shownTab` — the phone's arithmetic, with the one
+  // shelf it has no chip for, Paid, waiting on To deliver), so the number on "New" can never
+  // disagree with the orders underneath it, and an order the phone accepted (or sent out) is
+  // waiting here rather than missing.
+  const counts = shownTabCounts(orders)
+  const filtered = orders.filter(o => shownTab(o) === activeFilter)
 
   const selected = filtered.find(o => o.id === activeSelectedId) ?? null
   // A paid order is counted out loud, because that is the number this page is opened for.
@@ -560,6 +631,17 @@ function OrderHistory() {
                   ? sellerAnswerWords(Number(o.returnRequestedAt) || 0, now)
                   : null
                 const actions = o.status === 'fulfilled' ? returnActions(o.returnState) : []
+                /**
+                 * Which shelf the seller sees this order on (`shownTab`). **To deliver** is the one
+                 * that is a job rather than a record: accepted, not yet handed over — so it is the
+                 * one that carries the buyer's phone number and the thread they can be written in.
+                 */
+                const tab = shownTab(o)
+                const toDeliver = tab === 'to_deliver'
+                /** When the shop said yes — the phone's `acceptedAt`, or the last move it recorded. */
+                const acceptedWhen = o.acceptedAt || o.updatedAt || null
+                /** A ringable number, or `''` — so a card with no number says so instead of dead. */
+                const callHref = telHref(o.buyerPhone)
                 return (
                   <div key={o.id} id={`order-${o.id}`}>
                     <div
@@ -670,6 +752,37 @@ function OrderHistory() {
                       {payLine && (
                         <p style={{ margin: '6px 0 0', color: green, fontSize: '12px', fontWeight: '700' }}>{payLine}</p>
                       )}
+                      {/* 📞💬 The two things a shop does with a promise it has made. Both live on
+                          the card itself — no need to open the order to reach the buyer — and each
+                          is its own tap, so tapping one never opens the order underneath it. */}
+                      {toDeliver && (
+                        <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                          {callHref ? (
+                            <a
+                              href={callHref}
+                              onClick={event => event.stopPropagation()}
+                              style={{ flex: '1 1 30%', textAlign: 'center', textDecoration: 'none', padding: '10px', background: green, color: '#000', borderRadius: 8, fontSize: 12, fontWeight: 800 }}
+                            >
+                              📞 Call
+                            </a>
+                          ) : (
+                            <span
+                              title="The buyer left no phone number on this order"
+                              style={{ flex: '1 1 30%', textAlign: 'center', padding: '10px', background: '#151515', color: '#555', border: '1px solid #222', borderRadius: 8, fontSize: 12, fontWeight: 700 }}
+                            >
+                              No number
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={event => { event.stopPropagation(); void messageBuyer(o) }}
+                            disabled={messageBusy === o.id}
+                            style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: green, border: `1px solid ${green}`, borderRadius: 8, cursor: messageBusy === o.id ? 'default' : 'pointer', fontSize: 12, fontWeight: 800, opacity: messageBusy === o.id ? 0.6 : 1 }}
+                          >
+                            {messageBusy === o.id ? 'Opening…' : '💬 Message'}
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {isSelected && selected && (
@@ -715,7 +828,10 @@ function OrderHistory() {
                             ))}
                           </div>
                         )}
-                        <p style={{ margin: '0 0 12px', color: '#555', fontSize: '12px' }}>Placed {formatDate(o.createdAt)}</p>
+                        <p style={{ margin: '0 0 12px', color: '#555', fontSize: '12px' }}>
+                          Placed {formatDate(o.createdAt)}
+                          {acceptedWhen && <> · Accepted {formatDate(acceptedWhen)}</>}
+                        </p>
 
                         {/* What a shop may do about one order, and nothing else: **Accept**,
                             **Decline** and **Out of stock**. Dispatch is the phone's (it belongs to a
@@ -783,15 +899,12 @@ function OrderHistory() {
                               </button>
                             </div>
                           </div>
-                        ) : (
-                        (orderTab(o) === 'new' || orderTab(o) === 'paid') && (
+                        ) : tab === 'new' ? (
                           <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                            {orderTab(o) === 'paid' || !['accepted', 'confirmed', 'awaiting_payment'].includes(String(o.status || '').toLowerCase()) ? (
-                              <button onClick={() => void acceptOrder(o)} disabled={acceptBusy === o.id}
-                                style={{ flex: '1 1 30%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: acceptBusy === o.id ? 'default' : 'pointer', fontSize: '12px', fontWeight: '700', opacity: acceptBusy === o.id ? 0.6 : 1 }}>
-                                {acceptBusy === o.id ? 'Accepting…' : '✓ Accept'}
-                              </button>
-                            ) : null}
+                            <button onClick={() => void acceptOrder(o)} disabled={acceptBusy === o.id}
+                              style={{ flex: '1 1 30%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: acceptBusy === o.id ? 'default' : 'pointer', fontSize: '12px', fontWeight: '700', opacity: acceptBusy === o.id ? 0.6 : 1 }}>
+                              {acceptBusy === o.id ? 'Accepting…' : '✓ Accept'}
+                            </button>
                             <button onClick={() => openDecline(o)}
                               style={{ flex: '1 1 30%', padding: '10px', background: 'transparent', color: '#ff4444', border: '1px solid #ff4444', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>
                               ✕ Decline
@@ -801,8 +914,17 @@ function OrderHistory() {
                               Out of stock
                             </button>
                           </div>
-                        )
-                        )}
+                        ) : tab === 'to_deliver' ? (
+                          /* ✓ The end of the promise: the parcel is handed over. One tap writes
+                             `fulfilled` and tells the buyer in the same thread the order arrived
+                             in — the shop's own word, never the buyer's to confirm. */
+                          <div className="rt-order-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            <button onClick={() => void deliverOrder(o)} disabled={deliverBusy === o.id}
+                              style={{ flex: '1 1 100%', padding: '10px', background: green, color: '#000', border: 'none', borderRadius: '8px', cursor: deliverBusy === o.id ? 'default' : 'pointer', fontSize: '12px', fontWeight: '800', opacity: deliverBusy === o.id ? 0.6 : 1 }}>
+                              {deliverBusy === o.id ? 'Saving…' : '✓ Mark delivered'}
+                            </button>
+                          </div>
+                        ) : null}
 
                         {/* ⭐ Ask for a rating. Only a delivered order can be rated at all, and the ask
                             lands in the thread the buyer already reads — as the stars, one tap. The

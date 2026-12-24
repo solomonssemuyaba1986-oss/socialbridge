@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo, type ChangeEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useConversation } from './useConversation'
 import QuickRepliesPanel from './QuickRepliesPanel'
 import { createCheckoutOrder } from './createBuyerOrder'
@@ -39,6 +40,8 @@ type Props = {
 
 export default function ConversationPanel({ sellerId, buyerId, sellerName, buyerName, productName, productPrice, productImage, productId }: Props) {
   const { messages, loading, sendMessage, sendImageBatch, conversationId } = useConversation(sellerId, buyerId)
+  /** Where an order notice goes: the shop's own shelf, or the buyer's receipt. */
+  const navigate = useNavigate()
   /** Who I am on this thread — decides the draft's counterpart and sender role. */
   const meIsSeller = Boolean(auth.currentUser?.uid) && auth.currentUser?.uid === sellerId
   /**
@@ -541,6 +544,44 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
                 ? { border: '#4a1d1d', bg: '#1a1010', fg: '#ff6b6b', icon: '❌' }
                 : { border: green, bg: '#12210d', fg: green, icon: delivered ? '✅' : '📦' }
               const askToRate = delivered && !meIsSeller && Boolean(m.productId) && Boolean(m.orderDocId)
+              /**
+               * 📦 **The order, as one small line in the thread.**
+               *
+               * An order used to be a card in the chat and a row of its own in the Inbox — the same
+               * order in three places, and a shop with thirty orders had thirty "rows" to scroll
+               * past before it could find a person. Now the thread says the one thing the other
+               * person needs to know — "{name} placed an order." — and a tap opens the order
+               * itself: the shop's shelf (`/orders?order=<doc id>`, the card already open, with
+               * Accept / Decline, or Call / Message once accepted) or the buyer's own receipt.
+               *
+               * A delivered or refused order is not this line: those carry state the buyer acts on
+               * (the stars to rate, "nothing was charged"), so they keep the card below.
+               */
+              const orderDocId = typeof m.orderDocId === 'string' ? m.orderDocId : ''
+              const openOrder = () => {
+                if (!orderDocId) return
+                navigate(meIsSeller
+                  ? `/orders?order=${encodeURIComponent(orderDocId)}`
+                  : `/my-orders/${encodeURIComponent(sellerId)}/${encodeURIComponent(orderDocId)}`)
+              }
+              const noticeWho = meIsSeller ? `${nameLabel(buyerName)} placed an order.` : 'You placed an order.'
+              if (!delivered && !declined) {
+                return (
+                  <div key={m.id} style={{ display: 'flex', justifyContent: 'center', margin: '4px 0' }}>
+                    <button
+                      type="button"
+                      onClick={openOrder}
+                      disabled={!orderDocId}
+                      title={orderDocId ? 'Open the order' : undefined}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 999, background: '#141414', border: '1px solid #2a2a2a', color: '#ddd', fontSize: 12, fontWeight: 700, cursor: orderDocId ? 'pointer' : 'default' }}
+                    >
+                      <span>📦</span>
+                      <span>{noticeWho}</span>
+                      {orderDocId && <span style={{ color: green, fontWeight: 900 }}>›</span>}
+                    </button>
+                  </div>
+                )
+              }
               return (
                 <div key={m.id} style={{ display: 'flex', justifyContent: 'center', margin: '4px 0' }}>
                   <div style={{ background: tone.bg, border: `1px solid ${tone.border}`, borderRadius: '12px', padding: '12px 16px', maxWidth: '90%', textAlign: 'center' }}>
@@ -548,7 +589,16 @@ export default function ConversationPanel({ sellerId, buyerId, sellerName, buyer
                     <div style={{ fontWeight: 800, fontSize: 13, color: tone.fg }}>
                       {declined ? declinedWord : delivered ? 'Delivered' : 'Order Placed'}
                     </div>
-                    <div style={{ fontSize: 12, color: '#fff', fontWeight: 700, marginTop: 4 }}>Ref: {m.orderId || 'RT-...'}</div>
+                    {/* The same tap the fresh notice offers: a delivered or refused order still
+                        opens, so the buyer can read it (or rate it) and the shop can find it. */}
+                    <button
+                      type="button"
+                      onClick={openOrder}
+                      disabled={!orderDocId}
+                      style={{ background: 'transparent', border: 'none', padding: 0, marginTop: 4, font: 'inherit', fontSize: 12, color: '#fff', fontWeight: 700, cursor: orderDocId ? 'pointer' : 'default' }}
+                    >
+                      Ref: {m.orderId || 'RT-...'}{orderDocId ? ' ›' : ''}
+                    </button>
                     <div style={{ fontSize: 12, color: '#aaa', marginTop: 2 }}>
                       {m.productName} · UGX {m.productPrice} × {m.quantity}
                       {m.variant && <span style={{ color: '#ddd', fontWeight: 700 }}> · {m.variant}</span>}

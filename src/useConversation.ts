@@ -10,6 +10,44 @@ export function getConversationId(sellerId: string, buyerId: string) {
   return [sellerId, buyerId].sort().join('_')
 }
 
+/**
+ * "Write to this buyer" — from a place that is not the thread itself.
+ *
+ * The Orders page's **To deliver** shelf rings the buyer or writes to them, and the writing has to
+ * land in the one thread this shop shares with that person: the same `conversations/{id}` an order
+ * bubble already created, or a fresh one when they have never spoken. Only the header document is
+ * made here (no message, no unread mark) — the chat opens on it and the first words are the
+ * seller's own. Returns the conversation id to open, or `null` when there is nobody to open it
+ * with (no buyer on the order, or an order placed on the shop's own account).
+ */
+export async function ensureConversation(
+  sellerId: string,
+  buyerId: string,
+  names: { sellerName?: string; buyerName?: string } = {},
+): Promise<string | null> {
+  if (!sellerId || !buyerId || sellerId === buyerId) return null
+  const conversationId = getConversationId(sellerId, buyerId)
+  const convoRef = doc(db, 'conversations', conversationId)
+  const snap = await getDoc(convoRef)
+  if (!snap.exists()) {
+    await setDoc(convoRef, {
+      sellerId,
+      buyerId,
+      sellerName: names.sellerName || '',
+      buyerName: names.buyerName || '',
+      lastMessage: '',
+      lastMessageAt: serverTimestamp(),
+      lastMessageBy: '',
+      lastMessageStatus: 'sent',
+      unreadBySeller: false,
+      unreadBySellerCount: 0,
+      unreadByBuyer: false,
+      unreadByBuyerCount: 0,
+    })
+  }
+  return conversationId
+}
+
 export async function markConversationRead(
   conversationId: string,
   userId: string,

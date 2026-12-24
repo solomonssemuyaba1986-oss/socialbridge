@@ -16,21 +16,24 @@ const path = require('path')
 
 const {
   ORDER_TABS,
+  SHOWN_ORDER_TABS,
   ORDER_TAB_EMPTY,
   normaliseOrderStatus,
   tabFor,
   orderTab,
   tabCounts,
+  shownTab,
+  shownTabCounts,
   orderBadge,
 } = require(path.join(__dirname, '_dsbuild', 'orderTabs.cjs'))
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log('  ok  ' + name) }
 
-check('the chips are the phone\'s five words, in the phone\'s order', () => {
-  // `lib/utils/order_tab.dart` — `OrderTab.values`, label for label.
-  assert.deepStrictEqual(ORDER_TABS.map(t => t.label), ['New', 'Paid', 'Delivered', 'Cancelled', 'Out of stock'])
-  assert.deepStrictEqual(ORDER_TABS.map(t => t.key), ['new', 'paid', 'delivered', 'cancelled', 'out_of_stock'])
+check('the chips are the phone\'s words in the phone\'s order, with To deliver between New and Paid', () => {
+  // `lib/utils/order_tab.dart` — `OrderTab.values`, label for label; the web adds To deliver.
+  assert.deepStrictEqual(ORDER_TABS.map(t => t.label), ['New', 'To deliver', 'Paid', 'Delivered', 'Cancelled', 'Out of stock'])
+  assert.deepStrictEqual(ORDER_TABS.map(t => t.key), ['new', 'to_deliver', 'paid', 'delivered', 'cancelled', 'out_of_stock'])
   // Every tab has something to say when it is empty, and none of them says "filter".
   for (const tab of ORDER_TABS) assert.ok(ORDER_TAB_EMPTY[tab.key].length > 20, tab.key)
   // The two words that were the whole complaint.
@@ -38,6 +41,14 @@ check('the chips are the phone\'s five words, in the phone\'s order', () => {
   for (const gone of ['All', 'Pending', 'Confirmed', 'Out of Stock']) {
     assert.strictEqual(labels.includes(gone), false, 'still saying ' + gone)
   }
+})
+
+check('what the page draws: New, To deliver, Delivered, Cancelled, Out of stock', () => {
+  // Paid has no chip on the web (pawaPay is gone), and To deliver is the whole point of this change.
+  assert.deepStrictEqual(SHOWN_ORDER_TABS.map(t => t.key), ['new', 'to_deliver', 'delivered', 'cancelled', 'out_of_stock'])
+  const keys = SHOWN_ORDER_TABS.map(t => t.key)
+  assert.ok(keys.indexOf('to_deliver') === keys.indexOf('new') + 1, 'To deliver is not between New and Delivered')
+  assert.strictEqual(keys.includes('paid'), false)
 })
 
 check('a status is normalised the way the phone normalises it', () => {
@@ -52,11 +63,11 @@ check('a status is normalised the way the phone normalises it', () => {
 
 check('every word the two clients write lands on one shelf — and never falls off', () => {
   assert.strictEqual(tabFor('pending'), 'new')
-  // The phone's two middle words: accepted and awaiting payment are still the shop's work.
-  assert.strictEqual(tabFor('accepted'), 'new')
-  assert.strictEqual(tabFor('awaiting_payment'), 'new')
-  assert.strictEqual(tabFor('confirmed'), 'new')
-  assert.strictEqual(tabFor('dispatched'), 'new')
+  // The shop said yes: To deliver — off New the moment Accept is tapped, and never back.
+  assert.strictEqual(tabFor('accepted'), 'to_deliver')
+  assert.strictEqual(tabFor('awaiting_payment'), 'to_deliver')
+  assert.strictEqual(tabFor('confirmed'), 'to_deliver')
+  assert.strictEqual(tabFor('dispatched'), 'to_deliver')
   assert.strictEqual(tabFor('needs_details'), 'new')
   assert.strictEqual(tabFor(''), 'new')
   assert.strictEqual(tabFor(undefined), 'new')
@@ -75,12 +86,14 @@ check('every word the two clients write lands on one shelf — and never falls o
   assert.strictEqual(tabFor('Out of Stock'), 'out_of_stock')
 })
 
-check('an accepted order whose money arrived is Paid, not New — and cash on delivery is not', () => {
+check('an accepted order whose money arrived is Paid — cash on delivery is To deliver', () => {
   // The refinement `SellerOrder.tab` adds: the money moved, so it is not outstanding work.
   assert.strictEqual(orderTab({ status: 'accepted', paymentStatus: 'completed' }), 'paid')
   assert.strictEqual(orderTab({ status: 'accepted', paymentStatus: 'paid' }), 'paid')
-  // A phone order is cash at the door: accepted, unpaid, and still the shop's work.
-  assert.strictEqual(orderTab({ status: 'accepted', paymentStatus: 'pay_on_delivery', paymentMethod: 'cash' }), 'new')
+  // A phone order is cash at the door: accepted, unpaid, and the parcel still to be handed over.
+  assert.strictEqual(orderTab({ status: 'accepted', paymentStatus: 'pay_on_delivery', paymentMethod: 'cash' }), 'to_deliver')
+  // The bug this shelf exists for: Accept used to leave the order on New.
+  assert.notStrictEqual(orderTab({ status: 'accepted', paymentStatus: 'pay_on_delivery' }), 'new')
   // A finished order stays finished whatever the rail says afterwards.
   assert.strictEqual(orderTab({ status: 'fulfilled', paymentStatus: 'completed' }), 'delivered')
   assert.strictEqual(orderTab({ status: 'cancelled' }), 'cancelled')
@@ -100,16 +113,63 @@ check('the counts add up to the list, exactly once each', () => {
     {},
   ]
   const counts = tabCounts(orders)
-  assert.deepStrictEqual(counts, { new: 4, paid: 2, delivered: 1, cancelled: 1, out_of_stock: 1 })
+  assert.deepStrictEqual(counts, { new: 2, to_deliver: 2, paid: 2, delivered: 1, cancelled: 1, out_of_stock: 1 })
   assert.strictEqual(Object.values(counts).reduce((a, b) => a + b, 0), orders.length)
-  assert.deepStrictEqual(tabCounts([]), { new: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
-  assert.deepStrictEqual(tabCounts(null), { new: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
+  // The chips' own numbers are the same walk, so a badge can never disagree with its list.
+  for (const tab of ORDER_TABS) {
+    assert.strictEqual(counts[tab.key], orders.filter(o => orderTab(o) === tab.key).length, tab.key)
+  }
+  assert.deepStrictEqual(tabCounts([]), { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
+  assert.deepStrictEqual(tabCounts(null), { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
+})
+
+check('the page files a Paid order on To deliver — nothing can sit on a chip it does not draw', () => {
+  // Paid has no chip on the web (pawaPay is gone), so an order filed there waits where the work
+  // still is: money in, parcel not yet handed over.
+  assert.strictEqual(shownTab({ status: 'accepted', paymentStatus: 'completed' }), 'to_deliver')
+  assert.strictEqual(shownTab({ status: 'paid' }), 'to_deliver')
+  // Every word the page does draw is its own shelf, untouched.
+  const sample = {
+    new: { status: 'pending' },
+    to_deliver: { status: 'accepted' },
+    delivered: { status: 'fulfilled' },
+    cancelled: { status: 'cancelled' },
+    out_of_stock: { status: 'out_of_stock' },
+  }
+  for (const tab of SHOWN_ORDER_TABS) assert.strictEqual(shownTab(sample[tab.key]), tab.key, tab.key)
+  // …and no order can ever be filed on a shelf the page does not draw.
+  const shownKeys = SHOWN_ORDER_TABS.map(t => t.key)
+  const orders = [
+    { status: 'pending' },
+    { status: 'accepted' },
+    { status: 'accepted', paymentStatus: 'completed' },
+    { status: 'paid' },
+    { status: 'fulfilled' },
+    { status: 'cancelled' },
+    { status: 'out_of_stock' },
+    { status: 'dispatched' },
+    {},
+  ]
+  for (const order of orders) assert.ok(shownKeys.includes(shownTab(order)), JSON.stringify(order))
+  // The badge's number is the list underneath it: one walk, the same orders, nothing lost.
+  const counts = shownTabCounts(orders)
+  assert.deepStrictEqual(counts, { new: 2, to_deliver: 4, paid: 0, delivered: 1, cancelled: 1, out_of_stock: 1 })
+  assert.strictEqual(Object.values(counts).reduce((a, b) => a + b, 0), orders.length)
+  for (const tab of SHOWN_ORDER_TABS) {
+    assert.strictEqual(counts[tab.key], orders.filter(o => shownTab(o) === tab.key).length, tab.key)
+  }
+  assert.deepStrictEqual(shownTabCounts([]), { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
+  assert.deepStrictEqual(shownTabCounts(null), { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 })
 })
 
 check('the chip on the card is the phone\'s badge, and a paid order is never "Pending"', () => {
   assert.strictEqual(orderBadge({ status: 'pending' }), 'NEW')
   assert.strictEqual(orderBadge({}), 'NEW')
   assert.strictEqual(orderBadge({ status: 'accepted' }), 'ACCEPTED')
+  // An accepted order is on To deliver and says so — never "NEW" again.
+  assert.strictEqual(orderBadge({ status: 'awaiting_payment' }), 'ACCEPTED')
+  assert.strictEqual(orderBadge({ status: 'confirmed' }), 'ACCEPTED')
+  assert.notStrictEqual(orderBadge({ status: 'accepted' }), 'NEW')
   assert.strictEqual(orderBadge({ status: 'paid' }), 'PAID')
   assert.strictEqual(orderBadge({ status: 'accepted', paymentStatus: 'completed' }), 'PAID')
   // Sent out, money not in: the most recent true thing is that it has left.

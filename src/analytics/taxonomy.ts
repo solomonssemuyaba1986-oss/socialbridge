@@ -200,6 +200,9 @@ export const EVENT_PROPS = {
   // need an order-update rule only a seller has today):
   order_cancelled: ['orderId', 'by', 'reason'],
   order_completed: ['orderId', 'by', 'latencyMinutes'],
+  // The To-deliver card's **Message** button: a shop writing to the buyer about an order it has
+  // already accepted — the step between "yes" and the parcel being handed over.
+  order_message_opened: ['orderId', 'productId'],
 
   // The post-purchase ♥ question, asked on a delivered row of My Orders — the product's own like
   // tally, not a comment. `answer: 'no'` is the only place a "not loved" ever shows up; nothing

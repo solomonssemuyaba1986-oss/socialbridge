@@ -67,6 +67,12 @@ export interface SellerOrder {
    */
   dispatchedAt?: { toDate?: () => Date } | null
   /**
+   * ✓ When the shop said yes — the phone's `order_actions_service.dart` accept and this page's
+   * `acceptOrder` both stamp it beside `status: 'accepted'`. It is what the To-deliver card reads
+   * to say how long the buyer has been waiting for their parcel.
+   */
+  acceptedAt?: { toDate?: () => Date } | null
+  /**
    * ↩️ The return: the buyer's request, and the seller's answer to it. The seller writes only
    * `returnState`, `returnNote` and `returnDecidedAt` (`firestore.rules`) — never `updatedAt`,
    * so answering a return cannot move the delivery date it is counted from.

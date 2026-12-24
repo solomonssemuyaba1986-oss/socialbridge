@@ -6,16 +6,17 @@
  * phone's Orders screen offers **New, Paid, Delivered, Cancelled, Out of stock**, and this page
  * used to offer *All, Pending, Confirmed, Out of Stock* — two vocabularies over one collection,
  * which is why an order the phone accepted (or sent out) had no chip and no button on the web, and
- * why a cancelled one lived nowhere. These five words are now the only ones either app says.
+ * why a cancelled one lived nowhere. These words are now the only ones either app says, with one
+ * word added here first: **To deliver** (see `ORDER_TABS`).
  *
  * **Total by construction.** Every status lands on exactly one tab, including words this app has
- * never seen (`accepted`, `dispatched`, `needs_details`, whatever the next client writes), which
- * land on New. An order can never be invisible.
+ * never seen (`needs_details`, whatever the next client writes), which land on New. An order can
+ * never be invisible.
  *
  * Pure: no Firebase, no React — `_order_tabs_check.cjs` drives it with strings and nothing else.
  */
 
-export type OrderTabKey = 'new' | 'paid' | 'delivered' | 'cancelled' | 'out_of_stock'
+export type OrderTabKey = 'new' | 'to_deliver' | 'paid' | 'delivered' | 'cancelled' | 'out_of_stock'
 
 export interface OrderTab {
   /** What the list is filtered by. */
@@ -24,9 +25,20 @@ export interface OrderTab {
   label: string
 }
 
-/** The five chips, in the phone's own order (`OrderTab.values`). */
+/**
+ * The chips, in the phone's own order (`OrderTab.values`) with **To deliver** added between New
+ * and Paid.
+ *
+ * **To deliver** is the shelf the phone never had: an order the shop said yes to (`accepted`,
+ * `confirmed`, `awaiting_payment`, `dispatched`) used to fall through to New and sit there with the
+ * brand-new ones for ever — so a shop could not tell what it still had to answer from what it had
+ * already promised, and Accept looked like it had done nothing at all. Accepting now moves the order
+ * off New and onto To deliver, where the shop rings the buyer or writes to them and finishes the
+ * sale.
+ */
 export const ORDER_TABS: readonly OrderTab[] = [
   { key: 'new', label: 'New' },
+  { key: 'to_deliver', label: 'To deliver' },
   { key: 'paid', label: 'Paid' },
   { key: 'delivered', label: 'Delivered' },
   { key: 'cancelled', label: 'Cancelled' },
@@ -34,7 +46,7 @@ export const ORDER_TABS: readonly OrderTab[] = [
 ] as const
 
 /**
- * The chips this page draws: **New, Delivered, Cancelled, Out of stock**.
+ * The chips this page draws: **New, To deliver, Delivered, Cancelled, Out of stock**.
  *
  * `paid` is deliberately absent, not deleted — pawaPay has no live keys, cash on delivery is this
  * MVP's only payment, and a COD order never becomes paid by the rail, so the chip would sit at
@@ -46,6 +58,7 @@ export const SHOWN_ORDER_TABS: readonly OrderTab[] = ORDER_TABS.filter(tab => ta
 /** What the page says when a shelf is empty — the phone's own sentences, one per tab. */
 export const ORDER_TAB_EMPTY: Record<OrderTabKey, string> = {
   new: 'A new order appears here the moment a buyer sends one.',
+  to_deliver: 'Orders you accept wait here until you hand them over — ring the buyer, or write to them in the chat.',
   paid: 'An order moves here when the money arrives. Pay-on-delivery orders never do — hand those over from New.',
   delivered: 'Delivered orders are the ones that count towards your completion rate.',
   cancelled: 'Orders you decline end up here, with the reason the buyer was given.',
@@ -110,6 +123,14 @@ export function tabFor(status: unknown): OrderTabKey {
     case 'payment_confirmed':
     case 'payed':
       return 'paid'
+    // The shop said yes: its work now, but no longer an order to answer — **To deliver**.
+    // `dispatched` is here for the same reason: it has left the shop and is still to be handed
+    // over, so it waits with the accepted ones rather than among the brand-new orders.
+    case 'accepted':
+    case 'awaiting_payment':
+    case 'confirmed':
+    case 'dispatched':
+      return 'to_deliver'
     case 'fulfilled':
     case 'delivered':
     case 'completed':
@@ -128,8 +149,8 @@ export function tabFor(status: unknown): OrderTabKey {
     case 'outofstock':
       return 'out_of_stock'
     default:
-      // `pending`, `accepted`, `awaiting_payment`, `confirmed`, `dispatched`, `needs_details`,
-      // and every word nobody has written yet.
+      // `pending`, `needs_details`, the blank status of an order written before there were any
+      // words for one, and every word nobody has written yet: unanswered, so New.
       return 'new'
   }
 }
@@ -138,9 +159,9 @@ export function tabFor(status: unknown): OrderTabKey {
  * Which tab this order sits on, counted the way the phone counts it.
  *
  * The one refinement over `tabFor`: an **accepted order that was also paid** files under Paid,
- * not New. `tabFor('accepted')` alone says "still the shop's outstanding work", which is a lie
- * for one whose money already arrived. Cash on delivery is untouched — `pay_on_delivery` is not
- * paid, so an accepted COD order stays in New until it is delivered.
+ * not To deliver. `tabFor('accepted')` alone says "still to be handed over", which is not the
+ * number this shop is looking for when the money already arrived. Cash on delivery is untouched —
+ * `pay_on_delivery` is not paid, so an accepted COD order sits on To deliver until it is delivered.
  */
 export function orderTab(order: OrderTabFields | null | undefined): OrderTabKey {
   if (isPaidOrder(order) && isAcceptedOrder(order)) return 'paid'
@@ -150,13 +171,40 @@ export function orderTab(order: OrderTabFields | null | undefined): OrderTabKey 
 export type OrderTabCounts = Record<OrderTabKey, number>
 
 /**
+ * The shelf this page **draws** an order on, when the screen offers fewer chips than there are
+ * words (`SHOWN_ORDER_TABS`).
+ *
+ * `orderTab` stays the phone's arithmetic, so both apps still file the same order the same way.
+ * But a word this page does not draw must never be a place an order can *be*: an order filed under
+ * the missing **Paid** chip — the money in, the parcel not yet handed over — is still work the
+ * shop has to do, so it waits on **To deliver**, where the Call / Message buttons are. Every word
+ * the page does draw is its own shelf, untouched.
+ */
+export function shownTab(order: OrderTabFields | null | undefined): OrderTabKey {
+  const tab = orderTab(order)
+  return SHOWN_ORDER_TABS.some(shown => shown.key === tab) ? tab : 'to_deliver'
+}
+
+/**
  * How many orders sit on each tab, in `ORDER_TABS` order — one walk, so a badge can never
  * disagree with the list underneath it. Zero is counted, and simply not drawn.
  */
 export function tabCounts(orders: (OrderTabFields | null | undefined)[] | null | undefined): OrderTabCounts {
-  const counts: OrderTabCounts = { new: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 }
+  const counts: OrderTabCounts = { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 }
   if (!Array.isArray(orders)) return counts
   for (const order of orders) counts[orderTab(order)] += 1
+  return counts
+}
+
+/**
+ * `tabCounts` counted the way this page draws its chips (`shownTab`) — the same one walk, over the
+ * same list the cards are drawn from, so a count can never point at a chip nobody drew and no
+ * order can be counted on a shelf it is not on.
+ */
+export function shownTabCounts(orders: (OrderTabFields | null | undefined)[] | null | undefined): OrderTabCounts {
+  const counts: OrderTabCounts = { new: 0, to_deliver: 0, paid: 0, delivered: 0, cancelled: 0, out_of_stock: 0 }
+  if (!Array.isArray(orders)) return counts
+  for (const order of orders) counts[shownTab(order)] += 1
   return counts
 }
 
